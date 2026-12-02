@@ -255,7 +255,7 @@ if('serviceWorker' in navigator){
   <div class="header">
     <div class="header-top">
       <div>
-        <div class="header-title">Confort Maison</div>
+        <div class="header-title">Confort Maison <span style="font-size:11px;opacity:.6;font-weight:400">v.Shelly-2</span></div>
         <div class="header-loc">📍 Montpellier</div>
       </div>
       <div class="header-btns">
@@ -1437,7 +1437,7 @@ async function fetchHumidityFromHT(){
     if(typeof d?.tC==='number'){ HUMIDITY.indoorT=d.tC; HUMIDITY.indoorTAt=Date.now(); try{ applyShellyRoom(); }catch(e){} }   // température de la pièce, affichée seulement (le pilotage n'en dépend pas encore)
   }catch(e){}
   // si le téléphone ne joint pas le capteur (hors Wi-Fi maison ou capteur endormi), on essaie le cloud
-  if(HUMIDITY.indoor==null || !getShellyCloud()) await fetchShellyCloud();
+  await fetchShellyCloud();   // cloud à chaque passage (sinon la température devient vieille hors de la maison)
 }
 
 function dismissHumidityWarning(){const wa=document.getElementById('humidity-warning');if(wa)wa.classList.remove('show');}
