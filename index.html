@@ -893,11 +893,20 @@ async function initDevice(){
   }catch(e){setMelStatus('Erreur : '+e.message,'err');}
 }
 
+// Température de pièce utilisée pour les décisions : sonde Shelly (mise à jour toutes les 10 min) si fraîche, sinon sonde de la clim
+const SHELLY_MAX_AGE=25*60000;
+function applyShellyRoom(){
+  const fresh = HUMIDITY.indoorT!=null && HUMIDITY.indoorTAt && (Date.now()-HUMIDITY.indoorTAt)<=SHELLY_MAX_AGE;
+  if(S.roomTempClim==null && S.roomTemp!=null) S.roomTempClim=S.roomTemp;
+  if(fresh){ S.roomTemp=HUMIDITY.indoorT; S.roomSrc='shelly'; }
+  else if(S.roomTempClim!=null){ S.roomTemp=S.roomTempClim; S.roomSrc='clim'; }
+}
 async function syncDevice(){
   try{
     const d=await melGetState();mel.raw=d;
     const prevOn=S.on,prevTemp=S.setTemp,prevMode=S.opMode,prevFan=S.fanSpeed;
-    S.on=d.Power;S.setTemp=d.SetTemperature;S.roomTemp=d.RoomTemperature;S.opMode=d.OperationMode;S.fanSpeed=d.SetFanSpeed??0;
+    S.on=d.Power;S.setTemp=d.SetTemperature;S.roomTempClim=d.RoomTemperature;S.roomTemp=d.RoomTemperature;S.opMode=d.OperationMode;S.fanSpeed=d.SetFanSpeed??0;
+    applyShellyRoom();
     setMelStatus('Connecté · '+(d.DeviceName||'Mitsubishi Electric'),'live');
     if(S.weather?.current_weather) renderWeatherHero(S.weather.current_weather,wx(S.weather.current_weather.weathercode));
     computeThermal();
@@ -1425,7 +1434,7 @@ async function fetchHumidityFromHT(){
   try{
     const r=await fetch('http://'+HUMIDITY.shellyHT+'/rpc/Temperature.GetStatus?id=0',{signal:AbortSignal.timeout(4000)});
     const d=await r.json();
-    if(typeof d?.tC==='number') HUMIDITY.indoorT=d.tC;   // température de la pièce, affichée seulement (le pilotage n'en dépend pas encore)
+    if(typeof d?.tC==='number'){ HUMIDITY.indoorT=d.tC; HUMIDITY.indoorTAt=Date.now(); try{ applyShellyRoom(); }catch(e){} }   // température de la pièce, affichée seulement (le pilotage n'en dépend pas encore)
   }catch(e){}
   // si le téléphone ne joint pas le capteur (hors Wi-Fi maison ou capteur endormi), on essaie le cloud
   if(HUMIDITY.indoor==null || !getShellyCloud()) await fetchShellyCloud();
@@ -1859,6 +1868,7 @@ function updateUI() {
   if(extT && S.weather?.current_weather) extT.textContent = Math.round(S.weather.current_weather.temperature) + '°';
   if(extS && S.weather?.current_weather) { const info = wx(S.weather.current_weather.weathercode); if(info) extS.textContent = info.label||'—'; }
   if(intT) { intT.textContent = S.roomTemp ? Math.round(S.roomTemp) + '°' : '—°'; const r=S.roomTemp; intT.style.color = r<18?'var(--clim)':r>26?'var(--err)':'var(--ok)'; }
+  const intS=document.getElementById('int-sub'); if(intS) intS.textContent = S.roomSrc==='shelly' ? 'Sonde Shelly' : 'Sonde clim (Shelly indisponible)';
   if(consT) { consT.textContent = S.setTemp ? S.setTemp + '°' : '—°'; consT.style.color = S.smartOn ? 'var(--purple)' : 'var(--warn)'; }
   if(consS) consS.textContent = S.smartOn ? 'Planning actif' : 'Manuel';
   // Info cards
@@ -2106,8 +2116,8 @@ async function fetchShellyCloud(verbose){
     if(!st){ if(verbose) toast('Shelly cloud : réponse inattendue '+JSON.stringify(j).slice(0,150),'err'); return false; }
     let ok=false;
     if(typeof st['humidity:0']?.rh==='number'){ HUMIDITY.indoor=st['humidity:0'].rh; ok=true; }
-    if(typeof st['temperature:0']?.tC==='number'){ HUMIDITY.indoorT=st['temperature:0'].tC; ok=true; }
-    if(ok){ try{ checkHumidityAlert(); }catch(e){} const el=document.getElementById('ic-hum'); if(el&&HUMIDITY.indoor!=null) el.textContent=Math.round(HUMIDITY.indoor)+'%'; }
+    if(typeof st['temperature:0']?.tC==='number'){ HUMIDITY.indoorT=st['temperature:0'].tC; HUMIDITY.indoorTAt=Date.now(); ok=true; try{ applyShellyRoom(); }catch(e){} }
+    if(ok){ try{ checkHumidityAlert(); }catch(e){} const el=document.getElementById('ic-hum'); if(el&&HUMIDITY.indoor!=null) el.textContent=Math.round(HUMIDITY.indoor)+'%'; const es=document.getElementById('ic-hum-sub'); if(es&&HUMIDITY.indoorT!=null) es.textContent=(es.textContent||'').split(' · Shelly')[0]+' · Shelly '+HUMIDITY.indoorT.toFixed(1)+' °C'; }
     if(verbose&&ok) toast('Shelly cloud : humidité lue ✅');
     if(verbose&&!ok) toast('Shelly cloud : pas de valeur humidité/température dans la réponse','err');
     return ok;
@@ -2571,7 +2581,7 @@ async function stopDehumid(reason, backToHeat){
     const hv=$id('ic-hum'), hs=$id('ic-hum-sub');
     if(hv){ if(HUMIDITY.indoor!=null){ hv.textContent=Math.round(HUMIDITY.indoor)+' %'; hv.style.color=HUMIDITY.indoor>=75?'var(--err)':HUMIDITY.indoor>=70?'var(--warn)':'var(--ok)'; }
             else { hv.textContent='— %'; hv.style.color='var(--muted)'; } }
-    if(hs) hs.textContent=(HUMIDITY.outdoor!=null?'Ext '+Math.round(HUMIDITY.outdoor)+'%':'Ext —')+(HUMIDITY.indoor==null?' · pas de capteur int.':'');
+    if(hs) hs.textContent=(HUMIDITY.outdoor!=null?'Ext '+Math.round(HUMIDITY.outdoor)+'%':'Ext —')+(HUMIDITY.indoor==null?' · pas de capteur int.':'')+(HUMIDITY.indoorT!=null?' · Shelly '+HUMIDITY.indoorT.toFixed(1)+' °C':'');
     const ss=$id('ic-season'); if(ss) ss.textContent=SEASON_LBL[S.season]||'—';
     try{ renderDayPlan(); }catch(e){}
   };
@@ -3613,9 +3623,10 @@ if(IS_CLOUD){
 S.safety=Object.assign({on:true,floor:18,awayFloor:14},JSON.parse(localStorage.getItem('safety')||'{}'));
 function saveSafety(){ localStorage.setItem('safety',JSON.stringify(S.safety)); try{ cloudPushSoon&&cloudPushSoon(); }catch(e){} }
 async function safetyCheck(){
-  if(!S.safety.on || !mel.deviceId || !S._synced || S.roomTemp==null) return;
+  const RT=S.roomTempClim??S.roomTemp;   // garde-fou : sonde de la clim (indépendante du Shelly)
+  if(!S.safety.on || !mel.deviceId || !S._synced || RT==null) return;
   const floor = S.presence==='away' ? S.safety.awayFloor : S.safety.floor;
-  if(S.roomTemp >= floor) { if(S.safetyActive && S.roomTemp>=floor+1){ S.safetyActive=false; try{ jlog('ok','🛟 Garde-fou : température revenue à '+S.roomTemp+' °C'); }catch(e){} } return; }
+  if(RT >= floor) { if(S.safetyActive && RT>=floor+1){ S.safetyActive=false; try{ jlog('ok','🛟 Garde-fou : température revenue à '+RT+' °C'); }catch(e){} } return; }
   const heating = S.on && S.opMode===1 && Number(S.setTemp)>=floor+1;
   if(heating) return;                                      // déjà en chauffe suffisante
   const t=floor+1;
@@ -3624,8 +3635,8 @@ async function safetyCheck(){
     await melSet({Power:true, OperationMode:1, SetTemperature:t, SetFanSpeed:Math.min(3,fanN()), EffectiveFlags:15});
     S.fanSpeed=Math.min(3,fanN());
     S._appSent={fan:S.fanSpeed,setTemp:t,mode:1,at:Date.now()};
-    jlog('err','🛟 Garde-fou : maison à '+S.roomTemp+' °C (sous '+floor+' °C) → chauffage '+t+' °C');
-    sendAlert('🛟 Garde-fou chauffage','Maison à '+S.roomTemp+' °C — chauffage relancé à '+t+' °C', true, 'safety');
+    jlog('err','🛟 Garde-fou : maison à '+RT+' °C (sous '+floor+' °C) → chauffage '+t+' °C');
+    sendAlert('🛟 Garde-fou chauffage','Maison à '+RT+' °C — chauffage relancé à '+t+' °C', true, 'safety');
   }catch(e){ try{ jlog('err','🛟 Garde-fou : commande refusée ('+e.message+')'); }catch(x){} }
   try{ updateUI(); }catch(e){}
 }
@@ -3763,6 +3774,7 @@ function thermoRegime(d){
 }
 let _thermoLastLearn=0;
 function thermoLearn(d){
+  if(d && S.roomSrc==='shelly' && S.roomTemp!=null) d={...d,RoomTemperature:S.roomTemp};
   if(!d || !S.weather || d.RoomTemperature==null) return;
   if(!IS_CLOUD && S.cloud && S.cloud.active) return;            // c'est le pilote cloud qui apprend
   const now=Date.now(); if(now-_thermoLastLearn<60000) return; _thermoLastLearn=now;
