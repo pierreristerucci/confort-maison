@@ -222,7 +222,6 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'DM San
 .add-btn:hover{border-color:var(--clim);color:var(--clim)}
 select.plan-select{background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:12px;outline:none}
 .rt-row{text-align:center;padding:8px;background:var(--surface2);border-radius:var(--radius-sm);margin-bottom:10px;font-size:14px}
-.temp-strip{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 </style>
 <script>
 if('serviceWorker' in navigator){
@@ -274,14 +273,9 @@ if('serviceWorker' in navigator){
         <div class="temp-tile-sub" id="ext-sub">—</div>
       </div>
       <div class="temp-tile">
-        <div class="temp-tile-lbl">Intérieur · Shelly</div>
-        <div class="temp-tile-val" id="int-shelly" style="color:var(--ok)">—°</div>
-        <div class="temp-tile-sub" id="int-shelly-sub">pas de mesure</div>
-      </div>
-      <div class="temp-tile">
-        <div class="temp-tile-lbl">Intérieur · clim</div>
-        <div class="temp-tile-val" id="int-clim" style="color:var(--clim)">—°</div>
-        <div class="temp-tile-sub" id="int-clim-sub">—</div>
+        <div class="temp-tile-lbl">Intérieur</div>
+        <div class="temp-tile-val" id="int-temp" style="color:var(--ok)">—°</div>
+        <div class="temp-tile-sub" id="int-sub">Sonde clim</div>
       </div>
       <div class="temp-tile">
         <div class="temp-tile-lbl">Consigne</div>
@@ -907,25 +901,6 @@ function applyShellyRoom(){
   if(fresh){ S.roomTemp=HUMIDITY.indoorT; S.roomSrc='shelly'; }
   else if(S.roomTempClim!=null){ S.roomTemp=S.roomTempClim; S.roomSrc='clim'; }
 }
-function renderTempTiles(){
-  const ev=document.getElementById('int-shelly'), es=document.getElementById('int-shelly-sub');
-  const cv=document.getElementById('int-clim'), cs=document.getElementById('int-clim-sub');
-  if(ev&&es){
-    const T=HUMIDITY.indoorT, at=HUMIDITY.indoorTAt;
-    if(T!=null && at){
-      const m=Math.floor((Date.now()-at)/60000);
-      ev.textContent=Number(T).toFixed(1)+'°';
-      const age=m<1?'reçue à l\'instant':'reçue il y a '+m+' min';
-      es.textContent=age+(S.roomSrc==='shelly'?' · pilotage':' · trop ancienne, pilotage sur la clim');
-      ev.style.color=m<=15?'var(--ok)':m<=25?'var(--warn)':'var(--err)';
-    } else { ev.textContent='—°'; es.textContent='pas de mesure'; ev.style.color='var(--muted)'; }
-  }
-  if(cv&&cs){
-    cv.textContent=S.roomTempClim!=null?Number(S.roomTempClim).toFixed(1)+'°':'—°';
-    cs.textContent=S.roomSrc==='shelly'?'garde-fou':'pilotage';
-  }
-}
-setInterval(()=>{ try{ renderTempTiles(); }catch(e){} },30000);
 async function syncDevice(){
   try{
     const d=await melGetState();mel.raw=d;
@@ -1892,7 +1867,8 @@ function updateUI() {
   const consS = document.getElementById('cons-sub');
   if(extT && S.weather?.current_weather) extT.textContent = Math.round(S.weather.current_weather.temperature) + '°';
   if(extS && S.weather?.current_weather) { const info = wx(S.weather.current_weather.weathercode); if(info) extS.textContent = info.label||'—'; }
-  try{ renderTempTiles(); }catch(e){}
+  if(intT) { intT.textContent = S.roomTemp ? Math.round(S.roomTemp) + '°' : '—°'; const r=S.roomTemp; intT.style.color = r<18?'var(--clim)':r>26?'var(--err)':'var(--ok)'; }
+  const intS=document.getElementById('int-sub'); if(intS) intS.textContent = S.roomSrc==='shelly' ? 'Sonde Shelly' : 'Sonde clim (Shelly indisponible)';
   if(consT) { consT.textContent = S.setTemp ? S.setTemp + '°' : '—°'; consT.style.color = S.smartOn ? 'var(--purple)' : 'var(--warn)'; }
   if(consS) consS.textContent = S.smartOn ? 'Planning actif' : 'Manuel';
   // Info cards
