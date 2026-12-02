@@ -222,7 +222,6 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'DM San
 .add-btn:hover{border-color:var(--clim);color:var(--clim)}
 select.plan-select{background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:5px 8px;color:var(--text);font-family:inherit;font-size:12px;outline:none}
 .rt-row{text-align:center;padding:8px;background:var(--surface2);border-radius:var(--radius-sm);margin-bottom:10px;font-size:14px}
-#dial-num::after{content:" ▾";font-size:.4em;opacity:.55;vertical-align:middle}
 </style>
 <script>
 if('serviceWorker' in navigator){
@@ -360,10 +359,8 @@ if('serviceWorker' in navigator){
       <div class="clim-section">
         <div class="dial-row">
           <div class="dial-btn" id="dial-minus" onclick="adjTemp(-1)">−</div>
-          <div class="dial-center" style="position:relative">
+          <div class="dial-center">
             <div class="dial-temp" id="dial-num">—°</div>
-            <select id="temp-picker" aria-label="Choisir la consigne" onfocus="refreshTempPicker()" onchange="onTempPicked(this)"
-              style="position:absolute;left:0;right:0;top:0;height:60px;width:100%;opacity:0;font-size:16px;cursor:pointer"></select>
             <div class="dial-lbl" id="dial-lbl-main">Consigne clim</div>
             <div class="dial-plan" id="dial-target-lbl"></div>
           </div>
@@ -459,7 +456,7 @@ if('serviceWorker' in navigator){
         <div id="dayplan-rows"></div>
       </div>
       <div class="panel-section" id="thermal-section">
-        <div class="sec-lbl">Modèle thermique</div>
+        <div class="sec-lbl">🧠 Ce que le pilote a appris de la maison</div>
         <div id="thermal-rows"></div>
       </div>
 
@@ -611,6 +608,11 @@ if('serviceWorker' in navigator){
           <input id="shelly-ht-ip" type="text" placeholder="192.168.1.XX" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text);font-family:'DM Mono',monospace;font-size:12px;outline:none">
           <button onclick="saveHTConfig()" style="background:var(--clim);color:#000;border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">💾</button>
         </div>
+        <div style="font-size:11px;color:var(--muted);margin:10px 0 4px">Cloud Shelly (lecture quand le téléphone est éteint) :</div>
+        <input id="shelly-cloud-server" type="text" placeholder="https://shelly-XXX-eu.shelly.cloud" style="width:100%;box-sizing:border-box;margin-bottom:6px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text);font-family:'DM Mono',monospace;font-size:12px;outline:none">
+        <input id="shelly-cloud-key" type="password" placeholder="Clé d'autorisation cloud" style="width:100%;box-sizing:border-box;margin-bottom:6px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text);font-family:'DM Mono',monospace;font-size:12px;outline:none">
+        <input id="shelly-cloud-id" type="text" placeholder="Identifiant du capteur (ex. 9070695b6c8c)" style="width:100%;box-sizing:border-box;margin-bottom:6px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text);font-family:'DM Mono',monospace;font-size:12px;outline:none">
+        <button onclick="saveShellyCloud()" style="width:100%;background:var(--clim);color:#000;border:none;border-radius:6px;padding:8px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">💾 Enregistrer le cloud Shelly</button>
       </div>
       <div class="panel-section">
         <div style="font-size:13px;font-weight:600;margin-bottom:4px">🌀 Orientation des pales par mode</div>
@@ -786,10 +788,12 @@ function computeThermal(){
   }
 
   const rad=(hourly?.shortwave_radiation)?.[idx]??0;
-  const loss=ecart*CFG.lossRate+(extT<10?ecart*CFG.lossRate*CFG.floorLoss:0);
-  const solar=S.season==='winter'&&rad>100?(rad/400)*CFG.solarGainWinter:0;
+  // modèle appris (pertes selon l'écart et le vent, apport du soleil, puissance de la clim)
+  const P=typeof thermoParams==='function' ? thermoParams() : {k:0.04,kv:0.0004,s:1,H:1.5};
+  const loss=(P.k+P.kv*(Number(cur.windspeed)||0))*ecart;
+  const solar=S.season==='summer'?0:P.s*rad/1000;
   const net=loss-solar;
-  const heatingRate=2.5;
+  const heatingRate=P.H;
   const diff=Math.abs(intT-(S.season==='summer'?CFG.targetSummer:CFG.targetWinter));
   const ttt=Math.max(0,net)>0.1?diff/Math.max(0.1,heatingRate-Math.max(0,net)):CFG.anticipationHours;
 
@@ -899,10 +903,7 @@ async function syncDevice(){
     computeThermal();
     const spd=S.manualFan?S.fanSpeed:(S.fanSpeed||S.fanAuto||idealFan(S.roomTemp,S.setTemp));
     renderFan(spd,S.opMode===1);syncOpBtns(S.opMode);updateUI();
-    // consigne et vitesse ne comptent que dans les modes où la clim les utilise vraiment
-    const spMeaningful = ![2,7].includes(prevMode) && ![2,7].includes(S.opMode);
-    const fanMeaningful = [1,3].includes(prevMode) && [1,3].includes(S.opMode);
-    const rc=(prevOn!==S.on||prevMode!==S.opMode||(spMeaningful&&prevTemp!==S.setTemp)||(fanMeaningful&&prevFan!==S.fanSpeed&&S.fanSpeed>0));
+    const rc=(prevOn!==S.on||prevTemp!==S.setTemp||prevMode!==S.opMode||(prevFan!==S.fanSpeed&&S.fanSpeed>0));
     if(rc&&!S.busy&&!S.manualOverride&&!S.remoteMode){
       const ch=[];
       if(prevOn!==S.on) ch.push(S.on?'allumée':'éteinte');
@@ -1298,6 +1299,8 @@ function renderTempSlots(){
             <option value="autumn" ${s.season==='autumn'?'selected':''}>🍂 Automne</option>
             <option value="summer" ${s.season==='summer'?'selected':''}>☀️ Été</option>
             <option value="always" ${s.season==='always'?'selected':''}>🔄 Toujours</option>
+            <option value="redeve" ${s.season==='redeve'?'selected':''}>🟠 Veille rouge</option>
+            <option value="red" ${s.season==='red'?'selected':''}>🔴 Jour rouge</option>
           </select>
           <input type="time" value="${s.start}" onchange="PDATA.tempSlots[${i}].start=this.value"
             style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:4px 6px;color:var(--text);font-family:monospace;font-size:11px;outline:none;width:82px">
@@ -1411,8 +1414,21 @@ function reschedulePlan(){
 
 // ── Humidité ──
 async function fetchHumidityFromHT(){
-  if(!HUMIDITY.shellyHT)return;
-  try{const r=await fetch('http://'+HUMIDITY.shellyHT+'/status',{signal:AbortSignal.timeout(4000)});const d=await r.json();if(d?.hum?.value!==undefined){HUMIDITY.indoor=d.hum.value;checkHumidityAlert();const el=document.getElementById('ic-hum');if(el)el.textContent=Math.round(d.hum.value)+'%';}}catch(e){}
+  if(!HUMIDITY.shellyHT){ fetchShellyCloud(); return; }
+  // Shelly H&T Gen3 (pile) : répond seulement quand il est réveillé ; en cas d'échec, on garde la dernière valeur
+  try{
+    const base='http://'+HUMIDITY.shellyHT;
+    const r=await fetch(base+'/rpc/Humidity.GetStatus?id=0',{signal:AbortSignal.timeout(4000)});
+    const d=await r.json();
+    if(typeof d?.rh==='number'){ HUMIDITY.indoor=d.rh; checkHumidityAlert(); const el=document.getElementById('ic-hum'); if(el) el.textContent=Math.round(d.rh)+'%'; }
+  }catch(e){}
+  try{
+    const r=await fetch('http://'+HUMIDITY.shellyHT+'/rpc/Temperature.GetStatus?id=0',{signal:AbortSignal.timeout(4000)});
+    const d=await r.json();
+    if(typeof d?.tC==='number') HUMIDITY.indoorT=d.tC;   // température de la pièce, affichée seulement (le pilotage n'en dépend pas encore)
+  }catch(e){}
+  // si le téléphone ne joint pas le capteur (hors Wi-Fi maison ou capteur endormi), on essaie le cloud
+  if(HUMIDITY.indoor==null || !getShellyCloud()) await fetchShellyCloud();
 }
 
 function dismissHumidityWarning(){const wa=document.getElementById('humidity-warning');if(wa)wa.classList.remove('show');}
@@ -1827,8 +1843,10 @@ function updateUI() {
   if(dialPlan) {
     if(dialDisabled) {
       if(typeof updateCFGFromPlan === 'function') updateCFGFromPlan();
-      const t = seasonTarget();
-      dialPlan.textContent = '🎯 Planning : ' + t + '°C';
+      const _sum=S.season==='summer'||S.userMode==='clim';
+      const _tp=(!_sum && typeof tempoPlanAt==='function') ? tempoPlanAt(new Date(),[S.tempo?.today,S.tempo?.tomorrow]) : null;
+      const t = _tp ? _tp.temp : seasonTarget();
+      dialPlan.textContent = '🎯 ' + (_tp ? PLAN_LBL[_tp.kind] : 'Planning') + ' : ' + t + '°C';
     } else if(S.remoteMode) { dialPlan.textContent = '🎮 Mode télécommande'; }
     else { dialPlan.textContent = ''; }
   }
@@ -1976,14 +1994,44 @@ function confirmReturn() {
 
 // ── Thermal info ──
 function renderThermalInfo() {
-  const el=document.getElementById('thermal-rows'); if(!el||!S.thermal) return;
-  const t=S.thermal;
-  el.innerHTML=[
-    ['Perte thermique', (t.loss1h||0).toFixed(2)+'°C/h'],
-    ['Gain solaire',    (t.solar1h||0).toFixed(2)+'°C/h'],
-    ['Bilan net',       (t.net||0).toFixed(2)+'°C/h'],
-    ['Vers consigne',   t.minsToTarget?Math.round(t.minsToTarget)+' min':'—'],
-  ].map(([l,v])=>`<div class="plan-row"><span class="plan-lbl">${l}</span><span style="color:var(--muted);font-size:12px;font-family:monospace">${v}</span></div>`).join('');
+  const el=document.getElementById('thermal-rows'); if(!el) return;
+  if(typeof thermoParams!=='function' || !S.weather){ el.innerHTML='<div style="font-size:12px;color:var(--muted)">En attente de la météo…</div>'; return; }
+  const p=thermoParams(), w=wxAt(new Date()), T=S.roomTemp!=null?Number(S.roomTemp):null;
+  const f1=x=>(Math.round(x*10)/10).toLocaleString('fr-FR'), f2=x=>(Math.round(x*100)/100).toLocaleString('fr-FR');
+  const row=(l,v,sub)=>`<div class="plan-row" style="align-items:flex-start"><span class="plan-lbl">${l}</span><span style="font-size:12px;text-align:right">${v}${sub?`<div style="font-size:10px;color:var(--muted)">${sub}</div>`:''}</span></div>`;
+  const rows=[];
+  rows.push(row('🧠 Apprentissage', p.ready?'<b style="color:var(--ok)">fiable</b>':'<b style="color:var(--warn)">en cours</b>',
+    `${p.nFree} mesure${p.nFree>1?'s':''} de refroidissement, ${p.nHeat} de chauffe${p.ready?'':' (il en faut 6 et 3, soit 3 à 5 jours)'}`));
+  if(T!=null){
+    const loss=(p.k+p.kv*w.wind)*(T-w.ext);
+    rows.push(row('Pertes maintenant', f2(Math.max(0,loss))+' °C/h', `${f1(T)} °C dedans, ${f1(w.ext)} °C dehors, vent ${Math.round(w.wind)} km/h`));
+    const nt=thermoSim(T,Date.now(),Date.now()+8*3.6e6,()=>null,p);
+    rows.push(row('Sans chauffage', `${f1(T)} → ${f1(nt.T)} °C en 8 h`, 'avec la météo prévue'));
+  }
+  rows.push(row('Effet du vent', `+${Math.round(p.kv*30/p.k*100)} % de pertes à 30 km/h`));
+  rows.push(row('Effet du soleil', `jusqu'à +${f1(p.s*0.6)} °C/h en plein soleil`));
+  rows.push(row('Puissance de la clim', `+${f1(p.H)} °C/h au maximum`));
+  // prochaine montée du planning de saison
+  try{
+    const now=new Date(), season=S.season||'winter';
+    if(season!=='summer'){
+      const m0=now.getHours()*60+now.getMinutes(), s0=slotAt(season,m0), t0=s0?Number(s0.temp):null;
+      for(let k=15;k<=720 && t0!=null;k+=15){ const sx=slotAt(season,(m0+k)%1440);
+        if(sx && Number(sx.temp)!==t0){ if(Number(sx.temp)>t0){ const at=new Date(now.getTime()+k*60000), lead=thermoLeadMin(t0,Number(sx.temp),at);
+          rows.push(row('Prochaine montée', `${sx.temp} °C à ${_hm(at)}`, `démarrage ${_hm(at.getTime()-lead*60000)} (${Math.round(lead)} min, froid, vent et soleil compris)`)); } break; } }
+    }
+  }catch(e){}
+  try{
+    const pl=redPreheatPlan();
+    if(pl){
+      const who=pl.day===0?"Aujourd'hui rouge":'Demain rouge';
+      const pre=pl.Tp>rawPlanSet(new Date(pl.hpStart-30*60000),pl.slotId) ? `départ ${_hm(pl.ts)} → ${pl.Tp} °C à 6h` : 'pas de préchauffage utile';
+      const hp=pl.firstHPHeat ? `chauffage en heures pleines rouges dès ${_hm(pl.firstHPHeat)}` : 'aucun chauffage en heures pleines rouges';
+      const gain=pl.fixedCost>0 ? Math.round((1-pl.cost/pl.fixedCost)*100) : 0;
+      rows.push(row(`🔴 ${who}`, `🧠 ${pre}`, `${hp} · ${gain>0?'≈ '+gain+' % moins cher que le préchauffage fixe':'équivalent au préchauffage fixe'}`));
+    }
+  }catch(e){ console.warn('plan',e); }
+  el.innerHTML=rows.join('');
 }
 
 // ── Forecast ──
@@ -2034,6 +2082,38 @@ function saveHTConfig() {
   const ip=document.getElementById('shelly-ht-ip')?.value.trim();
   if(ip&&typeof HUMIDITY!=='undefined') { HUMIDITY.shellyHT=ip; localStorage.setItem('shelly_ht_ip',ip); toast('💾 Shelly H&T sauvegardé'); }
 }
+
+// ── Cloud Shelly (H&T Gen3) : lecture de l'humidité et de la température ──
+function getShellyCloud(){ try{ return JSON.parse(localStorage.getItem('shelly_cloud')||'null'); }catch(e){ return null; } }
+function saveShellyCloud(){
+  const server=(document.getElementById('shelly-cloud-server')?.value||'').trim().replace(/\/+$/,'');
+  const key=(document.getElementById('shelly-cloud-key')?.value||'').trim();
+  const id=(document.getElementById('shelly-cloud-id')?.value||'').trim();
+  if(!server||!key||!id){ toast('Remplissez le serveur, la clé et l\'identifiant','err'); return; }
+  localStorage.setItem('shelly_cloud',JSON.stringify({server,key,id}));
+  toast('💾 Cloud Shelly enregistré');
+  try{ cloudPushSoon&&cloudPushSoon(); }catch(e){}
+  fetchShellyCloud(true);
+}
+window.saveShellyCloud=saveShellyCloud;
+async function fetchShellyCloud(verbose){
+  const c=getShellyCloud(); if(!c||!c.server||!c.key||!c.id) { if(verbose) toast('Shelly cloud : champs incomplets','err'); return false; }
+  try{
+    const r=await fetch(c.server+'/v2/devices/api/get?auth_key='+encodeURIComponent(c.key),{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:[c.id],select:['status']}),signal:AbortSignal.timeout(8000)});
+    if(!r.ok){ if(verbose) toast('Shelly cloud : erreur serveur '+r.status+' (clé ou identifiant à vérifier)','err'); return false; }
+    const j=await r.json(); const st=Array.isArray(j)?j[0]?.status:(j?.data?.[0]?.status);
+    if(!st){ if(verbose) toast('Shelly cloud : réponse inattendue '+JSON.stringify(j).slice(0,150),'err'); return false; }
+    let ok=false;
+    if(typeof st['humidity:0']?.rh==='number'){ HUMIDITY.indoor=st['humidity:0'].rh; ok=true; }
+    if(typeof st['temperature:0']?.tC==='number'){ HUMIDITY.indoorT=st['temperature:0'].tC; ok=true; }
+    if(ok){ try{ checkHumidityAlert(); }catch(e){} const el=document.getElementById('ic-hum'); if(el&&HUMIDITY.indoor!=null) el.textContent=Math.round(HUMIDITY.indoor)+'%'; }
+    if(verbose&&ok) toast('Shelly cloud : humidité lue ✅');
+    if(verbose&&!ok) toast('Shelly cloud : pas de valeur humidité/température dans la réponse','err');
+    return ok;
+  }catch(e){ if(verbose) toast('Shelly cloud : pas de connexion ('+(e&&e.message||e)+')','err'); return false; }
+}
+window.fetchShellyCloud=fetchShellyCloud;
 
 // ── EZVIZ helper ──
 function setCamStatus(msg,state) {
@@ -2127,7 +2207,9 @@ async function runSmartLogic(){
            : S.userMode==='heat' ? 'winter'
            : S.season; // summer / autumn / spring / winter
   // Jour Tempo rouge (aujourd'hui ou demain) : on applique la stratégie rouge de l'hiver
-  if((eff==='spring'||eff==='autumn') && (S.tempo?.today==='rouge'||S.tempo?.tomorrow==='rouge')) eff='winter';
+  const tp = eff!=='summer' ? tempoPlanAt(now,[S.tempo?.today,S.tempo?.tomorrow]) : null;
+  const pre = eff!=='summer' && typeof preheatNow==='function' ? preheatNow() : null;   // 🧠 préchauffage avant jour rouge
+  if((tp||pre) && (eff==='spring'||eff==='autumn')) eff='winter';
   const isNight=h>=22||h<7,roomRef=S.roomTemp??cur.temperature;
   computeThermal();
   let action=null;
@@ -2204,12 +2286,21 @@ async function runSmartLogic(){
     if(S.presence==='away'){
       // En absent : ventilation douce pour garder la sonde, chauffe si < 18°C
       const needHeatAway = roomRef < 18;
-      action={power:true, temp:18, opMode:needHeatAway?1:8, fan:1,
-        reason: needHeatAway ? '🚗 Absent — chauffage 18°C (éco)' : '🚗 Absent — ventilation douce (sonde active)'};
+      action={power:true, temp:18, opMode:1, fan:1,
+        reason: needHeatAway ? '🚗 Absent — chauffage 18°C (éco)' : '🚗 Absent — maintien 18°C en chauffe douce'};
     } else if(S.presence==='returning'){
       const f=idealFan(roomRef,target);
       action={power:true,temp:target,opMode:1,fan:f,reason:`↩️ Retour — préchauffage (inertie ${CFG.anticipationHours}h, ventil. ${FL[f]})`};
-    } else if(isNightSetback && !redToday && !redTmr){
+    } else if(pre){
+      // ── 🧠 Nuit avant un jour rouge : heure et température du préchauffage calculées ──
+      const f=idealFan(roomRef,pre.temp);
+      action={power:true, temp:pre.temp, opMode:1, fan:f, reason:`${pre.reason} (ventil. ${FL[f]})`};
+    } else if(tp){
+      // ── Planning Tempo (jour rouge ou veille), modifiable dans Ma journée ──
+      const f=idealFan(roomRef,tp.temp);
+      action={power:true, temp:tp.temp, opMode:1, fan:f,
+        reason:`${PLAN_LBL[tp.kind]} — ${tp.slot.name} ${tp.temp}°C (ventil. ${FL[f]})`};
+    } else if(isNightSetback){
       // Nuit normale (pas de jour rouge) : descendre à target-2°C
       const f=idealFan(roomRef,effectiveTarget);
       if(roomRef > effectiveTarget+0.5){
@@ -2223,66 +2314,6 @@ async function runSmartLogic(){
         action={power:true,temp:effectiveTarget,opMode:7,fan:1,
           reason:`🌙 Nuit — setback ${effectiveTarget}°C · ventilation (sonde active)`};
       }
-    } else if(redTmr&&af&&!redToday){
-      // ── Veille d'un ou plusieurs jours rouges (6h→22h) ──
-      // Matin (6h→15h) : planning normal
-      // Après-midi (15h→22h) : rampe préchauffage progressive
-      const solarDelay = solar>0.5 ? 1 : 0;
-      const eh = h + solarDelay;
-      const ramp = Math.max(target, eh>=19 ? 24 : eh>=17 ? 23 : eh>=15 ? 22 : target);
-      const f = idealFan(roomRef, ramp);
-      action={power:true, temp:ramp, opMode:1, fan:f,
-        reason:`🔴 Veille rouge — ${eh>=15?'préchauffage '+ramp+'°C':'planning normal '+ramp+'°C'}${solar>0.3?' ☀️':''} (ventil. ${FL[f]})`};
-
-    } else if(redTmr&&op){
-      // ── Nuit avant jour(s) rouge(s) (HC 22h→6h) ──
-      // Semaine  : 19°C toute la nuit (22h→6h)
-      // Weekend  : 19°C toute la nuit (confort maintenu)
-      const isWeekend = [0,6].includes(new Date().getDay());
-      const nightTarget = 19;
-      const f = idealFan(roomRef, nightTarget);
-      action={power:true, temp:nightTarget, opMode:1, fan:f,
-        reason:`🔴 Nuit avant rouge — 19°C${isWeekend?' (week-end)':' (semaine)'} HC (ventil. ${FL[f]})`};
-
-    } else if(redToday&&!op){
-      // ── Jour rouge (6h→22h) — ÉCONOMIE MAXIMALE ──
-      // Plages fixes demandées :
-      //   6h→11h30 : 18°C (minimum confort)
-      //  11h30→15h : 18°C (maintien)
-      //  15h→22h   : 19°C (légère remontée l'après-midi)
-      // Si demain encore rouge : on reste sur ces mêmes consignes (HC rechargeront)
-      const redEcoMorning   = 18; // 6h→15h
-      const redEcoAfternoon = 19; // 15h→22h
-      const redTarget = (h>=15) ? redEcoAfternoon : redEcoMorning;
-      const suffix = redTmr ? ' (série rouge)' : '';
-
-      // Passage de 24°→18° : ne pas chauffer fort inutilement
-      // Si temp pièce > redTarget + 2°C → ventilation douce, laisser descendre naturellement
-      // Si temp pièce proche de redTarget (±1°C) → ventilation douce aussi (économie max)
-      // Seulement si temp < redTarget - 1°C → chauffage minimum pour ne pas descendre trop
-      // Semaine  : 18°C de 6h à 15h, 19°C de 15h à 22h
-      // Weekend  : 19°C toute la journée (6h→22h) — confort maintenu
-      const isWeekend = [0,6].includes(new Date().getDay());
-      const finalTarget = isWeekend ? 19 : redTarget; // redTarget = 18h matin / 19h apm
-      const periodLabel = isWeekend
-        ? 'week-end — 19°C'
-        : (h>=15 ? 'après-midi 19°C' : 'matin 18°C');
-      action={power:true, temp:finalTarget, opMode:1, fan:1,
-        reason:`🔴 Jour rouge${suffix} — ${periodLabel} · chauffage minimum`};
-
-    } else if(redToday&&op){
-      // ── Nuit pendant/après série rouge (HC 22h→6h) ──
-      // Si demain encore rouge : recharger à 24°C obligatoire pour tenir la journée
-      // Si dernier jour rouge : recharge à 23°C (target+1)
-      // Nuit série rouge ou fin rouge :
-      // Semaine  : 19°C (confort nuit)
-      // Weekend  : 19°C (confort nuit)
-      // Si demain encore rouge : 19°C suffit, la nuit HC maintient
-      const isWeekend = [0,6].includes(new Date().getDay());
-      const rechargeTemp = 19;
-      const f = idealFan(roomRef, rechargeTemp);
-      action={power:true, temp:rechargeTemp, opMode:1, fan:f,
-        reason:`🔴 ${redTmr?'Nuit série rouge':'Fin rouge HC'} — 19°C${isWeekend?' (week-end)':' (semaine)'} (ventil. ${FL[f]})`};
     } else if(tMin1<=2&&h>=16&&h<=21){
       const f=idealFan(roomRef,target+1);
       action={power:true,temp:target+1,opMode:1,fan:f,reason:`🥶 Nuit froide demain (${Math.round(tMin1)}°C) — préchauffage (ventil. ${FL[f]})`};
@@ -2667,7 +2698,7 @@ async function setOpMode(mode){
     u();
     ['dial-minus','dial-plus'].forEach(id=>{ const b=$id(id); if(b){ b.disabled=false; b.style.opacity='1'; } });
     const dl=$id('dial-lbl-main');
-    if(dl) dl.textContent = S.remoteMode ? 'Consigne forcée · 🎮 pour revenir au planning' : (S.smartOn ? 'Consigne du planning · touchez pour forcer' : 'Consigne clim');
+    if(dl) dl.textContent = S.remoteMode ? 'Consigne manuelle' : (S.smartOn ? 'Planning · + / − pour forcer' : 'Consigne clim');
   };
 })();
 
@@ -2689,14 +2720,10 @@ function plannedSetpoint(dt, dayOffset){
   const base=slotTempAt(season==='summer'?'summer':S.season, dt);
   if(season==='summer') return base;
   const col=[S.tempo?.today, S.tempo?.tomorrow, S.tempo?.j2];
-  const redD=col[dayOffset]==='rouge', redNext=col[dayOffset+1]==='rouge';
-  const h=dt.getHours(), we=[0,6].includes(dt.getDay());
-  if(redD && h>=6 && h<15) return we?19:18;
-  if(redD && h>=15 && h<22) return 19;
-  if(redD && h<6) return 19;                                   // nuit HC avant le jour rouge
-  if(redNext && h>=22) return 19;                              // nuit HC avant le jour rouge
-  if(redNext && h>=15 && h<22) return Math.max(base, h>=19?24:h>=17?23:22);  // préchauffage veille
-  return base;
+  const pl=typeof redPreheatPlan==='function' ? redPreheatPlan() : null;
+  if(pl){ const t=dt.getTime(); if(t>=pl.from && t<pl.hpStart){ const b=rawPlanSet(dt,pl.slotId); return (t>=pl.ts && pl.Tp>b) ? pl.Tp : b; } }
+  const tp=tempoPlanAt(dt,[col[dayOffset],col[dayOffset+1]]);
+  return tp ? tp.temp : base;
 }
 (function(){
   const st=setTab;
@@ -2709,11 +2736,11 @@ function plannedSetpoint(dt, dayOffset){
 function renderTempoStrategy(){
   const el=$id('tempo-strategy'); if(!el) return;
   const t=S.tempo||{}, rows=[], summer=S.season==='summer'||S.userMode==='clim';
-  const we=[0,6].includes(new Date().getDay());
-  if(!summer && t.tomorrow==='rouge') rows.push(['#FBBF24','🔥','Demain rouge : préchauffage 15h→22h (22 → 23 → 24 °C, jamais sous le planning), puis 19 °C la nuit (heures creuses)']);
-  if(!summer && t.today==='rouge')    rows.push(['#EF4444','🔴',`Aujourd'hui rouge : ${we?19:18} °C jusqu'à 15h, 19 °C de 15h à 22h, 19 °C la nuit`]);
-  if(summer && (t.today==='rouge'||t.tomorrow==='rouge')) rows.push(['#94A3B8','☀️','Mode été : la stratégie rouge ne s’applique pas']);
+  if(!summer && t.today==='rouge')    rows.push(['#EF4444','🔴',`Aujourd'hui rouge — planning « Jour rouge » : ${planSummary('red')}`]);
+  if(!summer && t.tomorrow==='rouge') rows.push(['#F59E0B','🟠',(t.today==='rouge'?'Demain encore rouge (planning « Jour rouge »)':`Demain rouge — planning « Veille » aujourd'hui : ${planSummary('redeve')}`)]);
+  if(summer && (t.today==='rouge'||t.tomorrow==='rouge')) rows.push(['#94A3B8','☀️','Mode été : le planning rouge ne s’applique pas']);
   if(!rows.length) rows.push(['#34D399','✅','Pas de jour rouge : votre planning s’applique normalement']);
+  else if(!summer) rows.push(['#64748B','✏️','Modifiable dans Accueil → Ma journée (onglets 🟠 Veille et 🔴 Jour rouge)']);
   el.innerHTML=rows.map(([c,i,txt])=>`<div style="display:flex;gap:8px;align-items:flex-start;border-left:3px solid ${c};padding:6px 8px;margin-top:6px;font-size:12px;background:var(--surface2);border-radius:0 6px 6px 0"><span>${i}</span><span>${txt}</span></div>`).join('');
 }
 (function(){ const st=setTab; setTab=function(n,el){ st(n,el); if(n==='settings'){ try{ renderTempo(); }catch(e){} } }; })();
@@ -2823,6 +2850,43 @@ function slotAt(season,m){
   return hits.sort((x,y)=>slotLen(x)-slotLen(y))[0]||null;
 }
 
+// ══════════════════════════════════════════════════════
+// PLANNINGS TEMPO : « Jour rouge » et « Veille de jour rouge », modifiables
+// • Jour rouge : remplace le planning de saison toute la journée (0h→24h)
+// • Veille : s'applique seulement sur les heures couvertes ; le reste suit le planning de saison
+// • Pas d'anticipation automatique : les plages s'appliquent à l'heure exacte (heures creuses / pleines)
+// ══════════════════════════════════════════════════════
+const PLAN_LBL={red:'🔴 Jour rouge', redeve:'🟠 Veille rouge'};
+(function migrateRed(){
+  if(PDATA.tempSlots.some(s=>s.season==='red'||s.season==='redeve')) return;
+  PDATA.tempSlots.push(
+    {id:'r1',name:'Nuit (heures creuses)',      season:'red',start:'00:00',end:'04:00',temp:19,  enabled:true},
+    {id:'r2',name:'Préchauffage heures creuses',season:'red',start:'04:00',end:'06:00',temp:23,  enabled:true},
+    {id:'r3',name:'Matin rouge',                season:'red',start:'06:00',end:'15:00',temp:18,  enabled:true},
+    {id:'r4',name:'Après-midi rouge',           season:'red',start:'15:00',end:'22:00',temp:19,  enabled:true},
+    {id:'r5',name:'Soirée (heures creuses)',    season:'red',start:'22:00',end:'00:00',temp:19,  enabled:true},
+    {id:'v1',name:'Préchauffage veille',        season:'redeve',start:'15:00',end:'19:00',temp:23.5,enabled:true},
+    {id:'v2',name:'Fin de veille',              season:'redeve',start:'19:00',end:'22:00',temp:24,  enabled:true},
+    {id:'v3',name:'Nuit avant rouge',           season:'redeve',start:'22:00',end:'00:00',temp:19,  enabled:true});
+  savePDATA();
+})();
+function planSlotAt(kind,m){
+  const hits=PDATA.tempSlots.filter(s=>s.enabled&&s.season===kind&&slotCovers(s,m));
+  return hits.sort((x,y)=>slotLen(x)-slotLen(y))[0]||null;
+}
+// col = [couleur du jour de dt, couleur du lendemain] → {kind, slot, temp} ou null
+function tempoPlanAt(dt,col){
+  const m=dt.getHours()*60+dt.getMinutes();
+  if(col[0]==='rouge'){ const s=planSlotAt('red',m); return s?{kind:'red',slot:s,temp:Number(s.temp)}:null; }
+  if(col[1]==='rouge'){ const s=planSlotAt('redeve',m); if(s) return {kind:'redeve',slot:s,temp:Number(s.temp)}; }
+  return null;
+}
+function planSummary(kind){
+  const hh=t=>{const [h,m]=t.split(':');return Number(h)+'h'+(m!=='00'?m:'');};
+  return PDATA.tempSlots.filter(s=>s.enabled&&s.season===kind)
+    .sort((a,b)=>_toMin(a.start)-_toMin(b.start)).map(s=>`${hh(s.start)}–${hh(s.end)} ${s.temp} °C`).join(' · ')||'aucune plage';
+}
+
 
 
 // ══════════════════════════════════════════════════════
@@ -2851,7 +2915,8 @@ function dpDel(id){
 }
 function dpAdd(){
   const p=n=>String(n).padStart(2,'0'), h=(new Date().getHours()+1)%24;
-  PDATA.tempSlots.push({id:uid(),name:'Nouvelle plage',season:S.season||'winter',start:p(h)+':00',end:p((h+2)%24)+':00',temp:seasonTarget(),enabled:true});
+  const v=dpView();
+  PDATA.tempSlots.push({id:uid(),name:'Nouvelle plage',season:v,start:p(h)+':00',end:p((h+2)%24)+':00',temp:v==='red'?18:v==='redeve'?23:seasonTarget(),enabled:true});
   dpSave('＋ Plage ajoutée — touchez les horaires pour les régler');
 }
 function dpGaps(sl){
@@ -2862,14 +2927,25 @@ function dpGaps(sl){
   const f=k=>String(Math.floor(k/2)).padStart(2,'0')+':'+(k%2?'30':'00');
   return g.map(([a,b])=>f(a)+'→'+f(b%48));
 }
+// Planning affiché dans « Ma journée » : choisi par l'utilisateur, sinon automatique (jour rouge → planning rouge)
+function dpAuto(){ const sum=S.season==='summer'||S.userMode==='clim'; return (!sum && S.tempo?.today==='rouge') ? 'red' : (S.season||'winter'); }
+function dpView(){ return S._dpView || dpAuto(); }
+function dpSmartPre(on){ const ps=redPreSlot(); if(!ps) return; ps.smart=!!on; dpSave(on?'🧠 Préchauffage calculé par le pilote':'Préchauffage aux horaires de la plage'); }
+window.dpSmartPre=dpSmartPre;
+function setDpView(v){ S._dpView = (v===dpAuto()) ? null : v; renderDayPlan(true); }
+window.setDpView=setDpView;
 function renderDayPlan(force){
   const el=$id('dayplan-rows'); if(!el) return;
   if(!force && el.contains(document.activeElement)) return;     // ne pas gêner une saisie en cours
   const season=S.season||'winter', now=new Date(), nowMin=now.getHours()*60+now.getMinutes();
+  const view=dpView(), isTempo=view==='red'||view==='redeve';
   const icon=t=>{const h=Math.floor(_toMin(t)/60);return h>=5&&h<9?'🌅':h>=9&&h<18?'☀️':h>=18&&h<22?'🌆':'🌙';};
-  const color=season==='summer'?'var(--clim)':season==='winter'?'var(--heat)':'var(--ok)';
-  const cur=slotAt(season,nowMin);
-  const sl=slotsForSeason(season).slice().sort((a,b)=>((_toMin(a.start)-360+1440)%1440)-((_toMin(b.start)-360+1440)%1440));
+  const color=view==='red'?'#EF4444':view==='redeve'?'#F59E0B':season==='summer'?'var(--clim)':season==='winter'?'var(--heat)':'var(--ok)';
+  const tpNow=tempoPlanAt(now,[S.tempo?.today,S.tempo?.tomorrow]);
+  const cur=isTempo ? (tpNow&&tpNow.kind===view?tpNow.slot:null) : (tpNow?null:slotAt(season,nowMin));
+  const tabs=[[season,SEASON_LBL[season]||'Saison'],['redeve','🟠 Veille'],['red','🔴 Jour rouge']].map(([v,l])=>
+    `<button onclick="setDpView('${v}')" style="flex:1;padding:7px 4px;border-radius:8px;font-size:12px;font-family:inherit;cursor:pointer;border:1px solid ${v===view?color:'var(--border)'};background:${v===view?'var(--surface2)':'none'};color:${v===view?'var(--text)':'var(--muted)'};font-weight:${v===view?600:400}">${l}</button>`).join('');
+  const sl=(isTempo ? PDATA.tempSlots.filter(s=>s.enabled&&s.season===view) : slotsForSeason(season)).slice().sort((a,b)=>((_toMin(a.start)-360+1440)%1440)-((_toMin(b.start)-360+1440)%1440));
   const btn='width:34px;height:34px;border-radius:50%;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:18px;cursor:pointer;flex-shrink:0';
   const tin='background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:5px 6px;color:var(--text);font-family:monospace;font-size:13px;outline:none;width:84px';
   el.innerHTML=sl.map(s=>{
@@ -2894,16 +2970,26 @@ function renderDayPlan(force){
         </div>
       </div>
     </div>`;
-  }).join('') || '<div style="color:var(--muted);font-size:12px;padding:8px">Aucune plage pour cette saison</div>';
+  }).join('') || '<div style="color:var(--muted);font-size:12px;padding:8px">Aucune plage'+(isTempo?'':' pour cette saison')+'</div>';
+  el.innerHTML=`<div style="display:flex;gap:6px;margin-bottom:8px">${tabs}</div>`+el.innerHTML;
   const gaps=dpGaps(sl);
-  if(sl.length && gaps.length) el.innerHTML+=`<div style="font-size:11px;color:var(--warn);padding:2px 4px 6px">⚠️ Pas de plage de ${gaps.join(', ')} : la consigne de « ${sl[0].name} » s'applique</div>`;
+  if(view==='redeve') el.innerHTML+=`<div style="font-size:11px;color:var(--muted);padding:2px 4px 6px">La veille d'un jour rouge, ces plages remplacent le planning de saison ; le reste de la journée suit le planning de saison.</div>`;
+  else if(view==='red'){
+    const ps=redPreSlot();
+    if(ps){ let info='';
+      try{ const pl=redPreheatPlan(); if(pl && ps.smart!==false) info = pl.Tp>rawPlanSet(new Date(pl.hpStart-30*60000),pl.slotId) ? ` — prochaine fois : départ ${_hm(pl.ts)}, ${pl.Tp} °C` : ' — prochaine fois : pas besoin'; }catch(e){}
+      el.innerHTML+=`<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;padding:6px 4px;cursor:pointer"><input type="checkbox" ${ps.smart!==false?'checked':''} onchange="dpSmartPre(this.checked)" style="width:18px;height:18px;accent-color:var(--clim);flex-shrink:0">
+        <span>🧠 <b>Préchauffage calculé</b> : le pilote choisit l'heure de départ et la température (au maximum ${ps.temp} °C, fin à 6h) selon la météo et la maison${info}</span></label>`; }
+    if(gaps.length) el.innerHTML+=`<div style="font-size:11px;color:var(--warn);padding:2px 4px 6px">⚠️ Pas de plage de ${gaps.join(', ')} : le planning de saison s'applique sur ces heures</div>`; }
+  else if(sl.length && gaps.length) el.innerHTML+=`<div style="font-size:11px;color:var(--warn);padding:2px 4px 6px">⚠️ Pas de plage de ${gaps.join(', ')} : la consigne de « ${sl[0].name} » s'applique</div>`;
   el.innerHTML+=`<button onclick="dpAdd()" style="width:100%;background:none;border:1px dashed var(--border);border-radius:8px;padding:10px;font-size:13px;color:var(--clim);cursor:pointer;font-family:inherit">＋ Ajouter une plage</button>
     <div style="font-size:10px;color:var(--muted);text-align:center;margin-top:6px">Touchez un nom, un horaire ou − / + : c'est enregistré aussitôt</div>`;
-  const red=S.tempo?.today==='rouge', redT=S.tempo?.tomorrow==='rouge';
-  if((red||redT)&&season!=='summer') el.innerHTML+=`<div style="font-size:11px;color:var(--err);padding:6px 4px">🔴 ${red?'Jour rouge':'Demain rouge'} : la stratégie Tempo remplace temporairement ces consignes</div>`;
+  if(tpNow && !isTempo) el.innerHTML+=`<div style="font-size:11px;color:var(--err);padding:6px 4px">${tpNow.kind==='red'?'🔴 Jour rouge':'🟠 Veille de jour rouge'} : c'est le planning « ${tpNow.kind==='red'?'Jour rouge':'Veille'} » qui s'applique en ce moment (onglet ci-dessus)</div>`;
   const se=$id('dayplan-season');
   if(se){ const tMax=S.weather?.daily?.temperature_2m_max?.[0];
-    se.textContent=(SEASON_LBL[season]||'—')+' — plages de la saison en cours'+(tMax!=null?' · tMax '+Math.round(tMax)+'°C':''); }
+    se.textContent = view==='red' ? '🔴 Jour rouge — plages appliquées toute la journée les jours rouges'+(S.tempo?.today==='rouge'?' · aujourd’hui rouge':'')
+      : view==='redeve' ? '🟠 Veille de jour rouge — appliquée la veille, sur ces heures seulement'+(S.tempo?.tomorrow==='rouge'&&S.tempo?.today!=='rouge'?' · demain rouge':'')
+      : (SEASON_LBL[season]||'—')+' — plages de la saison en cours'+(tMax!=null?' · tMax '+Math.round(tMax)+'°C':''); }
 }
 // Rendre la main au pilotage = ventilation de nouveau automatique
 (function(){ const c=cancelRemoteMode; cancelRemoteMode=function(){ S.manualFan=false; return c(); }; })();
@@ -2929,22 +3015,36 @@ function smoothFan(want){
   if(S.manualFan) return S.fanSpeed;
   if(!(cur>=1&&cur<=n)) return Math.min(want,2);         // démarrage : on commence doucement
   if(want===cur) return cur;
-  if(Date.now()-S._lastFanChange < 4*60*1000) return cur; // un réglage par passage (passages toutes les 5 min)
+  if(Date.now()-S._lastFanChange < 5*60*1000) return cur; // pas plus d'un changement / 5 min
   S._lastFanChange=Date.now();
-  if(want>=cur+2) return cur+2;                          // grand écart : on rattrape plus vite
-  return cur + (want>cur?1:-1);                           // sinon un cran à la fois (descente toujours douce)
+  return cur + (want>cur?1:-1);                           // un seul cran à la fois
 }
 function smoothAction(action, roomRef, eff){
   if(!action||!action.power) return action;
   const heating = eff!=='summer';
   // Chauffe douce au lieu de « ventilation douce » quand on est chez soi
-  if(heating && (action.opMode===7||action.opMode===8) && S.presence!=='away' && roomRef!=null && roomRef <= action.temp+1.5){
+  if(heating && action.opMode===8 && S.presence!=='away' && roomRef!=null && roomRef <= action.temp+1.5){
     action={...action, opMode:1,
       reason: action.reason.replace(/·?\s*ventilation douce.*$/,'').replace(/—\s*$/,'').trim()+' · maintien en chauffe douce'};
   }
+  // Garde-fou déclenché : le pilotage ne redescend pas sous seuil + 1 °C tant que la maison n'est pas remontée
+  // (côté cloud S.safetyActive n'est pas conservé d'un passage à l'autre : on se fie aussi à l'état réel de la clim)
+  // Hystérésis : on maintient tant que la pièce n'a pas regagné seuil + 0,5 °C et que la clim chauffe encore au niveau garde-fou
+  const _f0=S.safety ? (S.presence==='away'?S.safety.awayFloor:S.safety.floor) : null, _fl=_f0+1;
+  const _hold = S.safety && S.safety.on && (S.safetyActive ||
+      (roomRef!=null && roomRef<_f0+0.5 && S.on && S.opMode===1 && Number(S.setTemp)>=_fl));
+  if(heating && _hold){
+    const fl=_fl;
+    if(action.opMode!==1 || action.temp<fl){
+      action={...action, opMode:1, temp:Math.max(fl, action.opMode===1?action.temp:fl)};
+      action.reason=action.reason.replace(/\(ventil\. [^)]*\)/,'').trim()+' · 🛟 garde-fou '+fl+'°C';
+    }
+  }
   const target=action.temp;
   if(action.opMode===1||action.opMode===3){
-    action={...action, fan: smoothFan(fanRaw(roomRef,target))};
+    // Pièce déjà au-delà de la consigne (plus chaude en chauffage, plus fraîche en froid) : rien à faire → ventilation au minimum
+    const done = roomRef!=null && (action.opMode===1 ? roomRef>=target : roomRef<=target);
+    action={...action, fan: smoothFan(done ? 1 : fanRaw(roomRef,target))};
     action.reason=action.reason.replace(/\(ventil\. [^)]*\)/,'').trim()+` (ventil. ${FL[action.fan]})`;
   }
   return action;
@@ -2954,7 +3054,7 @@ function smoothAction(action, roomRef, eff){
 function nextWarmerChange(season, date){
   const m0=date.getHours()*60+date.getMinutes(), s0=slotAt(season,m0);
   const t0=s0?Number(s0.temp):null; if(t0==null) return null;
-  for(let k=15;k<=180;k+=15){
+  for(let k=15;k<=240;k+=15){
     const s=slotAt(season,(m0+k)%1440);
     if(s && Number(s.temp)!==t0) return Number(s.temp)>t0 ? {inMin:k, from:t0, to:Number(s.temp), name:s.name} : null;
   }
@@ -2965,10 +3065,10 @@ function rampedTemp(season, date){
   const base=s?Number(s.temp):null; if(base==null) return null;
   if(season==='summer') return base;
   const nx=nextWarmerChange(season,date); if(!nx) return base;
-  const leadMin=Math.min(120,Math.max(30,(nx.to-nx.from)/1.5*60)); // ~1,5 °C par heure
+  // durée de montée calculée par le modèle appris (froid, vent et soleil prévus à l'heure de la plage)
+  const leadMin=typeof thermoLeadMin==='function' ? thermoLeadMin(nx.from,nx.to,new Date(date.getTime()+nx.inMin*60000)) : Math.min(120,Math.max(30,(nx.to-nx.from)/1.5*60));
   if(nx.inMin>leadMin) return base;
-  const v=nx.from+(nx.to-nx.from)*(1-nx.inMin/leadMin);
-  return Math.round(v*2)/2;
+  return nx.to;   // départ à l'heure calculée : la clim chauffe franchement et arrive à l'heure
 }
 function getActiveTargetV2(season){
   const r=rampedTemp(season,new Date()); if(r!=null) return r;
@@ -3214,6 +3314,7 @@ if(IS_CLOUD){
       await cs(e,p);
       if(!mel.deviceId) throw new Error('Clim introuvable sur MELCloud');
       updateCFGFromPlan();
+      await fetchShellyCloud();
       if(S.smartOn) await runSmartLogic();
       await new Promise(r=>setTimeout(r,800));
       window.__CLOUD_DONE__=true;
@@ -3235,7 +3336,6 @@ if(IS_CLOUD){
     return {sha:null, text:await r.text()};
   }
   async function cloudRefresh(){
-    if(S.cloud.pendingPush && S.cloud.token && !S.cloud._pushing){ try{ await cloudPush(false); }catch(e){} }
     try{
       const st=await ghGetFile('state.json'); const cf=await ghGetFile('config.json');
       S.cloud.cfgSha=cf?cf.sha:null;
@@ -3275,7 +3375,7 @@ if(IS_CLOUD){
       smartOn:S.smartOn, userMode:S.userMode, presence:S.presence,
       returnDatetime:S.returnDatetime?new Date(S.returnDatetime).getTime():null,
       remote:{on:!!S.remoteMode, stamp:S._remoteStampLocal||0, source:S.remoteSource||'app'}, manualFan:!!S.manualFan, appSent:S._appSent||null, safety:S.safety,
-      dehumid:S.dehumid, vanePref:S.vanePref, vaneHPref:S.vaneHPref, vaneHInvert:S.vaneHInvert};
+      dehumid:S.dehumid, vanePref:S.vanePref, vaneHPref:S.vaneHPref, vaneHInvert:S.vaneHInvert, shellyCloud:getShellyCloud()};
   }
   let _pushTimer=null;
   function cloudPushSoon(){
@@ -3287,25 +3387,13 @@ if(IS_CLOUD){
   async function cloudPush(runNow=true){
     if(!S.cloud.token) return false;
     try{
-      // un seul envoi à la fois ; nouvel essai si GitHub signale un conflit
-      while(S.cloud._pushing) await new Promise(r=>setTimeout(r,300));
-      S.cloud._pushing=true;
-      try{
-        let r=null;
-        for(let k=0;k<4;k++){
-          const body=await cloudEncrypt(buildCfg());
-          const cur=await ghGetFile('config.json');
-          r=await fetch(API+'/contents/config.json',{method:'PUT',headers:{...ghHeaders(),'Content-Type':'application/json'},
-            body:JSON.stringify({message:'réglages depuis le téléphone',branch:CLOUD.branch,content:btoa(unescape(encodeURIComponent(body))),...(cur&&cur.sha?{sha:cur.sha}:{})})});
-          if(r.ok) break;
-          if(r.status!==409 && r.status!==422) break;
-          await new Promise(res=>setTimeout(res,1500*(k+1)));
-        }
-        if(!r||!r.ok){ S.cloud.pendingPush=true; throw new Error('GitHub '+(r?r.status:'?')+' — nouvel essai automatique'); }
-        S.cloud.pendingPush=false;
-      } finally { S.cloud._pushing=false; }
+      const body=await cloudEncrypt(buildCfg());
+      const cur=await ghGetFile('config.json');
+      const r=await fetch(API+'/contents/config.json',{method:'PUT',headers:{...ghHeaders(),'Content-Type':'application/json'},
+        body:JSON.stringify({message:'réglages depuis le téléphone',branch:CLOUD.branch,content:btoa(unescape(encodeURIComponent(body))),...(cur&&cur.sha?{sha:cur.sha}:{})})});
+      if(!r.ok) throw new Error('GitHub '+r.status);
       jlog('ok','☁️ Réglages envoyés au pilote cloud');
-      if(runNow) await window.cloudRunNow(true);
+      if(runNow) await cloudRunNow(true);
       return true;
     }catch(e){ jlog('err','☁️ Envoi au pilote cloud : '+e.message); toast('❌ Pilote cloud : '+e.message,'err'); return false; }
   }
@@ -3313,7 +3401,7 @@ if(IS_CLOUD){
   async function cloudRunNow(silent){
     if(!S.cloud.token){ toast('Token du téléphone requis','err'); return; }
     const r=await fetch(API+'/actions/workflows/'+CLOUD.wf+'/dispatches',{method:'POST',headers:{...ghHeaders(),'Content-Type':'application/json'},body:JSON.stringify({ref:'main'})});
-    if(r.ok||r.status===204){ if(!silent) toast('☁️ Passage du pilote lancé (≈1 min)'); jlog('info','☁️ Passage du pilote demandé'); setTimeout(cloudRefresh,90000); setTimeout(()=>{ syncDevice().catch(()=>{}); },75000); setTimeout(()=>{ syncDevice().catch(()=>{}); },150000); }
+    if(r.ok||r.status===204){ if(!silent) toast('☁️ Passage du pilote lancé (≈1 min)'); jlog('info','☁️ Passage du pilote demandé'); setTimeout(cloudRefresh,90000); }
     else { toast('❌ Lancement refusé ('+r.status+')','err'); }
   }
   window.cloudRunNow=cloudRunNow;
@@ -3609,154 +3697,226 @@ window.renderSafetySettings=function(){
 
 
 // ══════════════════════════════════════════════════════
-// CONSIGNE : jusqu'à 31 °C + choix direct en touchant le gros chiffre
+// 🧠 PILOTAGE PRÉDICTIF : la maison est apprise, puis simulée avec la météo
+// Modèle : dT/dt = −(k + kv·vent)·(Tint − Text) + s·soleil + chauffe (au plus H °C/h)
+//   k  : pertes (°C/h par °C d'écart)   kv : supplément de pertes par km/h de vent
+//   s  : apport du soleil (°C/h par kW/m²)   H : puissance de chauffe de la clim (°C/h)
+// Apprentissage par tronçons de 45 min à 2 h 30 (la sonde est arrondie à 0,5 °C) :
+//   « libre » = la clim ne chauffe pas (arrêt, ventilation, ou chauffage avec consigne ≥ 1 °C sous la pièce)
+//   « chauffe » = chauffage avec consigne ≥ 1 °C au-dessus de la pièce (pleine puissance)
 // ══════════════════════════════════════════════════════
-function setpointRange(){ return (S.opMode===3||S.opMode===2) ? [16,31] : [10,31]; }
-async function applySetpoint(v){
-  const [lo,hi]=setpointRange(); v=Math.min(hi,Math.max(lo,Math.round(v*2)/2));
-  S.setTemp=v; S.on=true;
-  const dn=$id('dial-num'); if(dn) dn.textContent=v+'°C';
-  const summer=S.season==='summer'||S.userMode==='clim', room=S.roomTemp;
-  let mode=S.opMode;
-  if(room!=null){
-    if(!summer && v>room+0.5 && mode!==1) mode=1;
-    if(summer && v<room-0.5 && mode!==3) mode=3;
+const THERMO_PRIOR={k:0.04, kv:0.0004, s:1.0, H:1.5};   // point de départ raisonnable avant apprentissage
+const THERMO_SCALE=[20, 300, 0.5, 1];                    // ordres de grandeur des mesures (normalisation)
+const THERMO_PRIOR_W=3;                                   // le point de départ pèse autant que 3 mesures
+const THERMO_FORGET=0.985;                                // les mesures anciennes comptent de moins en moins
+const THERMO_PRICE_RATIO=4.8;                             // Tempo rouge : heure pleine ≈ 4,8 × heure creuse
+const _clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+function thermoEmpty(){ return {v:1, A:[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]], b:[0,0,0,0], nFree:0, nHeat:0, seg:null}; }
+function thermoLoad(){
+  try{
+    if(!IS_CLOUD && S.cloud && S.cloud.active && S.cloud.state && S.cloud.state.thermo && S.cloud.state.thermo.v===1) return S.cloud.state.thermo;
+    const t=JSON.parse(localStorage.getItem('thermo')||'null'); if(t && t.v===1) return t;
+  }catch(e){}
+  return thermoEmpty();
+}
+function thermoSave(t){ try{ localStorage.setItem('thermo',JSON.stringify(t)); }catch(e){} }
+function solve4(M,y){
+  const n=4, a=M.map((r,i)=>[...r,y[i]]);
+  for(let c=0;c<n;c++){
+    let p=c; for(let r=c+1;r<n;r++) if(Math.abs(a[r][c])>Math.abs(a[p][c])) p=r;
+    if(Math.abs(a[p][c])<1e-12) return null; [a[c],a[p]]=[a[p],a[c]];
+    for(let r=0;r<n;r++) if(r!==c){ const f=a[r][c]/a[c][c]; for(let k=c;k<=n;k++) a[r][k]-=f*a[c][k]; }
   }
-  const patch={Power:true, SetTemperature:v, EffectiveFlags:FLAG.power|FLAG.temp};
-  if(mode!==S.opMode){ patch.OperationMode=mode; patch.EffectiveFlags|=FLAG.mode; }
-  const ok=await sendManual(patch,'🌡️ Consigne '+v+'°C'+(mode!==S.opMode?(mode===1?' · passage en chauffage 🔥':' · passage en froid ❄️'):''));
-  if(ok){ S.opMode=mode; try{ syncOpBtns(mode); }catch(e){} S.manualFan=false; await manualFanAuto(true); }
-  try{ refreshTempPicker(); }catch(e){}
+  return a.map((r,i)=>r[n]/r[i]);
 }
-window.applySetpoint=applySetpoint;
-let _tDeb3=null;
-function adjTemp(d){
-  const [lo,hi]=setpointRange();
-  S.setTemp=Math.min(hi,Math.max(lo,Math.round(((S.setTemp||20)+d*0.5)*2)/2));
-  const dn=$id('dial-num'); if(dn) dn.textContent=S.setTemp+'°C';
-  const v=S.setTemp; clearTimeout(_tDeb3); _tDeb3=setTimeout(()=>applySetpoint(v),700);
+let _thermoCache=null;
+function thermoParams(t){
+  t=t||thermoLoad();
+  const key=JSON.stringify([t.A,t.b]); if(_thermoCache && _thermoCache.key===key) return _thermoCache.p;
+  const P=[THERMO_PRIOR.k,THERMO_PRIOR.kv,THERMO_PRIOR.s,THERMO_PRIOR.H].map((p,i)=>p*THERMO_SCALE[i]);
+  const M=t.A.map((r,i)=>r.map((x,j)=>x+(i===j?THERMO_PRIOR_W:0)));
+  const y=t.b.map((x,i)=>x+THERMO_PRIOR_W*P[i]);
+  const th=solve4(M,y)||P;
+  let [k,kv,s,H]=th.map((x,i)=>x/THERMO_SCALE[i]);
+  k=_clamp(k,0.005,0.25); kv=_clamp(kv,0,k*0.05); s=_clamp(s,0,5); H=_clamp(H,0.3,6);
+  const p={k,kv,s,H,nFree:t.nFree||0,nHeat:t.nHeat||0, ready:(t.nFree||0)>=6 && (t.nHeat||0)>=3};
+  _thermoCache={key,p}; return p;
 }
-function dpTemp(id,d){ const s=dpSlot(id); if(!s) return; s.temp=Math.min(31,Math.max(10,Math.round((Number(s.temp)+d)*2)/2)); dpSave('🌡️ '+s.name+' : '+s.temp+' °C'); }
-// Liste déroulante native posée sur le gros chiffre
-function refreshTempPicker(){
-  const sel=$id('temp-picker'); if(!sel) return;
-  const [lo,hi]=setpointRange(), cur=Math.round((Number(S.setTemp)||20)*2)/2;
-  let html=''; for(let t=hi;t>=lo;t-=0.5){ html+=`<option value="${t}"${t===cur?' selected':''}>${t.toFixed(1).replace('.',',')} °C</option>`; }
-  if(sel._html!==html){ sel.innerHTML=html; sel._html=html; }
-  sel.value=String(cur);
+// Météo à un instant donné (prévisions horaires Open-Meteo, interpolées)
+function wxAt(dt){
+  const w=S.weather, cur=w&&w.current_weather;
+  const def={ext:cur?Number(cur.temperature):10, wind:cur?Number(cur.windspeed):10, sun:0};
+  const h=w&&w.hourly; if(!h||!h.time||!h.time.length||!h.temperature_2m) return def;
+  if(!h._ms) h._ms=h.time.map(s=>new Date(s).getTime());
+  const ms=h._ms, t=dt.getTime(); if(!isFinite(ms[0])) return def;
+  let i=0; while(i<ms.length-2 && ms[i+1]<=t) i++;
+  const f=_clamp((t-ms[i])/((ms[i+1]-ms[i])||3.6e6),0,1);
+  const L=(arr,d)=>{ if(!arr) return d; const a=Number(arr[i]), b=Number(arr[i+1]); return isFinite(a)&&isFinite(b)?a+(b-a)*f:(isFinite(a)?a:d); };
+  return {ext:L(h.temperature_2m,def.ext), wind:L(h.windspeed_10m,def.wind), sun:Math.max(0,L(h.shortwave_radiation,0))/1000};
 }
-window.refreshTempPicker=refreshTempPicker;
-window.onTempPicked=function(sel){ const v=Number(sel.value); if(!isNaN(v)) applySetpoint(v); };
-(function(){ const u=updateUI; updateUI=function(){ u(); try{ if(document.activeElement!==$id('temp-picker')) refreshTempPicker(); }catch(e){} }; })();
-
-
-// ══════════════════════════════════════════════════════
-// AFFICHAGE TOUJOURS À JOUR
-// • Retour sur l'app (arrière-plan → premier plan) : relecture immédiate de la clim
-// • Âge de la mesure affiché sous la température intérieure
-// ══════════════════════════════════════════════════════
-if(!IS_CLOUD){
-  S._lastSync=0; S._lastWeather=0;
-  (function(){
-    const sd=syncDevice; syncDevice=async function(){ await sd(); if(mel.raw) S._lastSync=Date.now(); try{ showSyncAge(); }catch(e){} };
-    const fw=fetchWeather; fetchWeather=async function(){ await fw(); S._lastWeather=Date.now(); };
-  })();
-  function showSyncAge(){
-    const el=$id('int-sub'); if(!el) return;
-    if(!S._lastSync){ el.textContent='Sonde clim'; return; }
-    const m=Math.floor((Date.now()-S._lastSync)/60000);
-    el.textContent='Sonde · '+(m<1?'à l’instant':'il y a '+m+' min');
-    el.style.color = m>=15 ? 'var(--warn)' : '';
+function thermoRegime(d){
+  if(!d || d.RoomTemperature==null) return null;
+  const T=Number(d.RoomTemperature), set=Number(d.SetTemperature);
+  if(!d.Power || d.OperationMode===7) return 'free';
+  if(d.OperationMode===1){ if(set>=T+1) return 'heat'; if(set<=T-1) return 'free'; }
+  return null;   // consigne proche de la pièce (la clim module), froid, déshumidification, auto : pas de mesure
+}
+let _thermoLastLearn=0;
+function thermoLearn(d){
+  if(!d || !S.weather || d.RoomTemperature==null) return;
+  if(!IS_CLOUD && S.cloud && S.cloud.active) return;            // c'est le pilote cloud qui apprend
+  const now=Date.now(); if(now-_thermoLastLearn<60000) return; _thermoLastLearn=now;
+  const t=thermoLoad(), reg=thermoRegime(d), T=Number(d.RoomTemperature);
+  const s=t.seg;
+  let restart=true;
+  if(s){
+    const hrs=(now-s.t)/3.6e6;
+    if(reg===s.reg && hrs>=0 && hrs<2) restart=false;              // le tronçon continue
+    else if(hrs>=0.75 && hrs<=3){                                     // tronçon terminé et exploitable
+      let gap=0, gw=0, sun=0; const n=Math.max(2,Math.round(hrs*4));
+      for(let i=0;i<n;i++){ const f=(i+0.5)/n, w=wxAt(new Date(s.t+f*(now-s.t))), Ti=s.T+(T-s.T)*f;
+        gap+=(Ti-w.ext)*hrs/n; gw+=(Ti-w.ext)*w.wind*hrs/n; sun+=w.sun*hrs/n; }
+      const x=[-gap,-gw,sun,s.reg==='heat'?hrs:0].map((v,i)=>v/THERMO_SCALE[i]), y=T-s.T;
+      for(let i=0;i<4;i++){ t.b[i]=t.b[i]*THERMO_FORGET+x[i]*y; for(let j=0;j<4;j++) t.A[i][j]=t.A[i][j]*THERMO_FORGET+x[i]*x[j]; }
+      if(s.reg==='heat') t.nHeat=(t.nHeat||0)+1; else t.nFree=(t.nFree||0)+1;
+    }
   }
-  window.showSyncAge=showSyncAge;
-  let _resumeBusy=false;
-  async function onResume(){
-    if(_resumeBusy || !mel.deviceId || document.visibilityState==='hidden') return;
-    _resumeBusy=true;
-    try{
-      if(Date.now()-S._lastSync > 60000) await syncDevice();
-      if(Date.now()-S._lastWeather > 10*60000) fetchWeather();
-      if(typeof cloudRefresh==='function') cloudRefresh();
-    }catch(e){} finally{ _resumeBusy=false; }
+  if(restart) t.seg = reg ? {t:now, T, reg} : null;
+  if(restart || !s) thermoSave(t);
+}
+// Simulation de la pièce : setFn(date) → consigne de chauffage (ou null = pas de chauffage)
+function thermoSim(T0,t0,t1,setFn,p,costFrom){
+  p=p||thermoParams(); let T=T0, eHC=0, eHP=0, minHP=Infinity, firstHPHeat=null; const step=10, dt=step/60, out=[];
+  for(let t=t0;t<t1;t+=step*60000){
+    const d=new Date(t), w=wxAt(d), free=(-(p.k+p.kv*w.wind)*(T-w.ext)+p.s*w.sun)*dt, set=setFn(d);
+    let q=0;
+    if(set!=null){ q=_clamp(set-T-free,0,p.H*dt); }
+    T=T+free+q; out.push({t,T,set,q});
+    const hh=d.getHours(), hp=hh>=6&&hh<22;
+    if(costFrom==null || t>=costFrom){ if(hp){ eHP+=q; if(T<minHP) minHP=T; if(q>0.005&&firstHPHeat==null) firstHPHeat=t; } else eHC+=q; }
   }
-  window.onResume=onResume;
-  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') window.onResume(); });
-  window.addEventListener('pageshow',()=>window.onResume());
-  window.addEventListener('focus',()=>window.onResume());
-  setInterval(showSyncAge,30000);
-  (function(){ const u=updateUI; updateUI=function(){ u(); try{ showSyncAge(); }catch(e){} }; })();
+  return {T,series:out,eHC,eHP,minHP,firstHPHeat};
+}
+// Durée de montée en température selon le froid, le vent et le soleil prévus (minutes)
+function thermoLeadMin(from,to,dt){
+  const p=thermoParams(), w=wxAt(dt), Tm=(from+to)/2;
+  const rate=p.H-(p.k+p.kv*w.wind)*(Tm-w.ext)+p.s*w.sun;
+  return _clamp((to-from)/Math.max(0.25,rate)*60*1.15,15,240);
 }
 
-
-// ══════════════════════════════════════════════════════
-// PAS DE FAUSSE « TÉLÉCOMMANDE » PENDANT QUE MELCLOUD APPLIQUE NOS COMMANDES
-// MELCloud met jusqu'à ~1 min à confirmer une commande. Tant qu'elle est en cours
-// (HasPendingCommand) ou dans les 3 min qui suivent notre propre commande, une
-// différence entre ce qu'on a envoyé et ce que MELCloud relit n'est pas une main humaine.
-// ══════════════════════════════════════════════════════
-S._lastCmdAt = S._lastCmdAt || 0;
-(function(){
-  const F=[[1,'Power'],[2,'OperationMode'],[4,'SetTemperature'],[8,'SetFanSpeed'],[16,'VaneVertical'],[256,'VaneHorizontal']];
-  const ms=melSet;
-  melSet=async function(p){
-    const prev={...(mel.raw||{})};                      // état relu AVANT notre commande
-    const r=await ms(p);
-    const f=p.EffectiveFlags||0, cmd={}, old={};
-    F.forEach(([bit,k])=>{ if((f&bit) && p[k]!=null){ cmd[k]=p[k]; old[k]=prev[k]; } });
-    S._lastCmdAt=Date.now(); S._lastCmd={...(S._lastCmd||{}),...cmd}; S._lastCmdPrev={...(S._lastCmdPrev||{}),...old};
-    return r;
-  };
-  const mg=melGetState;
-  melGetState=async function(){
-    const d=await mg(); if(!d) return d;
-    const recent = Date.now()-(S._lastCmdAt||0) < 15*60000;   // MELCloud peut mettre plusieurs minutes
-    if(S._lastCmd && (d.HasPendingCommand || recent)){
-      // MELCloud n'a pas encore appliqué notre commande : il relit encore l'ANCIENNE valeur.
-      // On ne remplace que dans ce cas précis ; toute autre valeur = vrai réglage humain.
-      for(const k in S._lastCmd){
-        if(d[k]!==S._lastCmd[k] && (d.HasPendingCommand || d[k]===S._lastCmdPrev[k])) d[k]=S._lastCmd[k];
+// ── Préchauffage intelligent avant un jour rouge ──
+// La plage du planning « Jour rouge » qui se termine à 6h fixe la température MAXIMALE ;
+// le pilote choisit l'heure de départ et la température qui coûtent le moins
+// (heures creuses bon marché contre heures pleines rouges ≈ 4,8 × plus chères).
+function redPreSlot(){ return PDATA.tempSlots.find(s=>s.enabled&&s.season==='red'&&s.end==='06:00'&&_toMin(s.start)<360)||null; }
+// Consigne du planning à un instant (saison + plannings Tempo), sans le préchauffage
+function rawPlanSet(dt, excludeId){
+  const now=new Date(), d0=new Date(now); d0.setHours(0,0,0,0);
+  const dd=new Date(dt); dd.setHours(0,0,0,0); const off=Math.round((dd-d0)/864e5);
+  const season=S.userMode==='clim'?'summer':S.userMode==='heat'?'winter':S.season;
+  if(season==='summer') return slotTempAt('summer',dt);
+  const col=[S.tempo?.today,S.tempo?.tomorrow,S.tempo?.j2], c0=col[off], c1=col[off+1], m=dt.getHours()*60+dt.getMinutes();
+  if(c0==='rouge'){
+    const red=PDATA.tempSlots.filter(s=>s.enabled&&s.season==='red'&&s.id!==excludeId);
+    const at=mm=>red.filter(s=>slotCovers(s,mm)).sort((x,y)=>slotLen(x)-slotLen(y))[0];
+    const hit=at(m); if(hit) return Number(hit.temp);
+    // heure normalement couverte par la plage de préchauffage : on garde la consigne de nuit qui la précède
+    const ex=excludeId && PDATA.tempSlots.find(s=>s.id===excludeId);
+    if(ex && slotCovers(ex,m)){ const prev=at((_toMin(ex.start)+1439)%1440); return prev?Number(prev.temp):19; }
+  } else if(c1==='rouge'){ const s=planSlotAt('redeve',m); if(s) return Number(s.temp); }
+  return slotTempAt(S.season,dt);
+}
+let _prePlanCache=null;
+function redPreheatPlan(){
+  const sum=S.season==='summer'||S.userMode==='clim'; if(sum) return null;
+  const now=new Date(), h=now.getHours();
+  let day=null;
+  if(S.tempo?.today==='rouge' && h<6) day=0; else if(S.tempo?.tomorrow==='rouge') day=1;
+  if(day===null) return null;
+  const sl=redPreSlot(); if(!sl || sl.smart===false) return null;
+  const T0=S.roomTemp!=null?Number(S.roomTemp):null; if(T0==null || !S.weather) return null;
+  const D=new Date(now); D.setHours(0,0,0,0); D.setDate(D.getDate()+day);
+  const hpStart=new Date(D).setHours(6,0,0,0), hpEnd=new Date(D).setHours(22,0,0,0), from=new Date(D).setHours(-2,0,0,0);
+  const t0=Math.floor(now.getTime()/600000)*600000;
+  // préchauffage déjà commencé : la décision est gardée jusqu'à 6h (sinon le départ recule à chaque passage)
+  const com=(()=>{ const c=thermoLoad().pre; return (c && c.hpStart===hpStart && c.slotId===sl.id && now.getTime()>=c.ts) ? c : null; })();
+  const ck=[t0,T0,com?com.Tp+'@'+com.ts:'',day,sl.temp,sl.start,JSON.stringify(PDATA.tempSlots.filter(s=>s.season==='red'||s.season==='redeve')),S.weather.current_weather&&S.weather.current_weather.time,thermoLoad().nFree,thermoLoad().nHeat].join('|');
+  if(_prePlanCache && _prePlanCache.ck===ck) return _prePlanCache.plan;
+  const p=thermoParams(), cap=Number(sl.temp);
+  const base=dt=>rawPlanSet(dt, sl.id);
+  const setWith=(ts,Tp)=>dt=>{ const t=dt.getTime(); return (t>=ts && t<hpStart) ? Math.max(Tp, base(dt)) : base(dt); };
+  const lo=Math.max(t0, from);
+  const minPre=base(new Date(hpStart-30*60000));
+  const cands=[]; for(let Tp=minPre; Tp<=cap+1e-9; Tp+=0.5) cands.push(Math.round(Tp*2)/2);
+  if(!cands.length) cands.push(minPre);
+  let best=null;
+  if(com){ cands.length=0; cands.push(Math.min(com.Tp,cap)); }
+  for(const Tp of cands){
+    let ts=hpStart;
+    if(com){ ts=com.ts; }
+    else if(Tp>minPre){
+      // départ le plus tard possible qui atteint Tp à 6h (recherche par quarts d'heure)
+      let a=Math.ceil(lo/900000), b=Math.floor((hpStart-900000)/900000);
+      if(a>b){ ts=lo; } else {
+        const ok=q=>thermoSim(T0,t0,hpStart,setWith(q*900000,Tp),p).T>=Tp-0.3;
+        if(!ok(a)){ ts=a*900000; } else { while(a<b){ const mid=Math.ceil((a+b)/2); if(ok(mid)) a=mid; else b=mid-1; } ts=a*900000; }
       }
-    } else if(!recent && !d.HasPendingCommand){ S._lastCmd=null; S._lastCmdPrev=null; }
-    return d;
+    }
+    const r=thermoSim(T0,t0,hpEnd,setWith(ts,Tp),p,from);
+    const cost=r.eHC+THERMO_PRICE_RATIO*r.eHP;
+    if(!best || cost<best.cost-0.02) best={Tp,ts,cost,eHC:r.eHC,eHP:r.eHP,minHP:r.minHP,firstHPHeat:r.firstHPHeat,T6:r.series.find(x=>x.t>=hpStart)?.T};
+  }
+  // comparaison avec le planning fixe (plage telle qu'écrite)
+  const fixed=thermoSim(T0,t0,hpEnd,dt=>rawPlanSet(dt),p,from);
+  const plan={...best, day, hpStart, hpEnd, from, cap, slotId:sl.id, fixedCost:fixed.eHC+THERMO_PRICE_RATIO*fixed.eHP, fixedEHP:fixed.eHP, p};
+  _prePlanCache={ck,plan}; return plan;
+}
+const _hm=t=>{ const d=new Date(t); return d.getHours()+'h'+String(d.getMinutes()).padStart(2,'0'); };
+// Consigne « préchauffage » à appliquer maintenant (ou null si la fenêtre de préchauffage n'est pas en cours)
+function preheatNow(){
+  const pl=redPreheatPlan(); if(!pl) return null;
+  const t=Date.now(); if(t<pl.from || t>=pl.hpStart) return null;
+  const base=rawPlanSet(new Date(t), pl.slotId);
+  if(t>=pl.ts && pl.Tp>base){
+    const th=thermoLoad();
+    if(!th.pre || th.pre.hpStart!==pl.hpStart || th.pre.slotId!==pl.slotId){ th.pre={hpStart:pl.hpStart, Tp:pl.Tp, ts:pl.ts, slotId:pl.slotId}; thermoSave(th); }
+    return {temp:pl.Tp, reason:`🧠 Préchauffage heures creuses ${pl.Tp}°C (départ ${_hm(pl.ts)}, calculé avec la météo)`};
+  }
+  return {temp:base, reason: pl.Tp>base ? `🧠 Avant rouge — ${base}°C, préchauffage ${pl.Tp}°C à ${_hm(pl.ts)}` : `🧠 Avant rouge — ${base}°C, pas de préchauffage utile cette nuit`};
+}
+// Le pilote cloud apprend à chaque relevé de la clim ; le téléphone seulement si le cloud est inactif
+(function(){
+  const mg=melGetState;
+  melGetState=async function(){ const d=await mg(); try{ thermoLearn(d); }catch(e){ console.warn('thermo',e); } return d; };
+  if(IS_CLOUD){
+    const cs=connectAndStart;
+    connectAndStart=async function(e,p){
+      // juste avant le passage du pilote : apprendre avec le dernier relevé (la météo est alors chargée)
+      const rs=runSmartLogic; let done=false;
+      runSmartLogic=async function(){ if(!done && S.weather){ done=true; try{ thermoLearn(mel.raw); }catch(x){} } return rs(); };
+      const r=await cs(e,p);
+      if(!done && S.weather){ done=true; try{ thermoLearn(mel.raw); }catch(x){} }   // pilotage en pause : on apprend quand même
+      return r;
+    };
+  }
+})();
+
+// ══════════════════════════════════════════════════════
+// Pas de décision avant de connaître la couleur Tempo
+// (sinon, au démarrage, une consigne « jour normal » partait juste avant la consigne « jour rouge »)
+// ══════════════════════════════════════════════════════
+(function(){
+  S._tempoReady=false; let skipped=false;
+  const rs=runSmartLogic;
+  runSmartLogic=async function(){ if(!S._tempoReady){ skipped=true; return; } return rs(); };
+  const ft=fetchTempo;
+  fetchTempo=async function(){
+    try{ await ft(); } finally {
+      const first=!S._tempoReady; S._tempoReady=true;
+      if(first && skipped && !IS_CLOUD){ skipped=false; try{ if(S.smartOn && mel.deviceId && S.weather) runSmartLogic(); }catch(e){} }
+    }
   };
 })();
-// Téléphone : au plus une demande de passage par minute
-if(!IS_CLOUD && typeof cloudRunNow==='function'){
-  const rn=window.cloudRunNow;
-  let _lastDispatch=0, _dispTimer=null;
-  window.cloudRunNow=async function(silent){
-    const wait=60000-(Date.now()-_lastDispatch);
-    if(wait>0){ clearTimeout(_dispTimer); _dispTimer=setTimeout(()=>{ _lastDispatch=Date.now(); rn(true); },wait); return; }
-    _lastDispatch=Date.now(); return rn(silent);
-  };
-}
-
-
-// ══════════════════════════════════════════════════════
-// JOURNAL : activité du pilote cloud visible + plus de doublons à l'ouverture
-// ══════════════════════════════════════════════════════
-if(!IS_CLOUD){
-  // pas de relecture « retour dans l'app » avant la toute première lecture
-  (function(){ const r=window.onResume; if(r){ window.onResume=async function(){ if(!S._synced) return; return r(); }; } })();
-  function renderJournal(){
-    const el=$id('journal'); if(!el) return;
-    const col={ok:'var(--ok)',err:'var(--err)',info:'var(--muted)'};
-    const row=j=>`<div style="font-size:11px;padding:4px 0;border-bottom:1px solid var(--border);color:${col[j.type]||'var(--text)'}"><span style="font-family:monospace;color:var(--muted)">${j.t}</span> ${j.msg}</div>`;
-    const dedupe=list=>list.filter((j,i)=>!i || j.t!==list[i-1].t || j.msg!==list[i-1].msg);
-    const phone=dedupe(JOURNAL).slice(0,25);
-    const st=S.cloud&&S.cloud.state;
-    let html='<div style="font-size:12px;font-weight:600;margin:4px 0">📱 Téléphone</div>'+(phone.length?phone.map(row).join(''):'<div style="font-size:12px;color:var(--muted)">Aucun événement</div>');
-    if(st && Array.isArray(st.journal)){
-      const cl=dedupe(st.journal).slice(0,25);
-      const when=st.lastRun?new Date(st.lastRun).toLocaleString('fr-FR',{weekday:'short',hour:'2-digit',minute:'2-digit'}):'—';
-      html+=`<div style="font-size:12px;font-weight:600;margin:12px 0 4px">☁️ Pilote cloud (app fermée) · état enregistré ${when}</div>`
-          + (cl.length?cl.map(row).join(''):'<div style="font-size:12px;color:var(--muted)">Aucun événement</div>');
-    }
-    el.innerHTML=html;
-  }
-  window.renderJournal=renderJournal;
-  (function(){ const u=updateUI; updateUI=function(){ u(); try{ renderJournal(); }catch(e){} }; })();
-}
 
 // ══ DÉMARRAGE UNIQUE ══
 function boot(){
