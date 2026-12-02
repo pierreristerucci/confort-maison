@@ -1868,6 +1868,7 @@ function updateUI() {
   if(extT && S.weather?.current_weather) extT.textContent = Math.round(S.weather.current_weather.temperature) + '°';
   if(extS && S.weather?.current_weather) { const info = wx(S.weather.current_weather.weathercode); if(info) extS.textContent = info.label||'—'; }
   if(intT) { intT.textContent = S.roomTemp ? Math.round(S.roomTemp) + '°' : '—°'; const r=S.roomTemp; intT.style.color = r<18?'var(--clim)':r>26?'var(--err)':'var(--ok)'; }
+  const intS=document.getElementById('int-sub'); if(intS) intS.textContent = S.roomSrc==='shelly' ? 'Sonde Shelly' : 'Sonde clim (Shelly indisponible)';
   if(consT) { consT.textContent = S.setTemp ? S.setTemp + '°' : '—°'; consT.style.color = S.smartOn ? 'var(--purple)' : 'var(--warn)'; }
   if(consS) consS.textContent = S.smartOn ? 'Planning actif' : 'Manuel';
   // Info cards
