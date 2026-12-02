@@ -29,7 +29,7 @@ const rd=f=>{ try{ return fs.readFileSync(path.join(DATA,f),'utf8'); }catch(e){ 
   try{ if(stTxt) st=await dec(stTxt,k); }catch(e){ st={}; }
   const now=Date.now();
   const out={v:1,lastRun:now,ok:false,reason:'',error:'',journal:(st.journal||[]).slice(0,40),
-             S:st.S||null, remote:st.remote||{on:false,stamp:0}, dehumid:st.dehumid||{active:false}, clim:null};
+             S:st.S||null, remote:st.remote||{on:false,stamp:0}, dehumid:st.dehumid||{active:false}, clim:null, thermo:st.thermo||null};
   if(cfg && cfg.enabled===false){
     out.ok=true; out.reason='Pilote cloud désactivé depuis le téléphone';
     fs.writeFileSync(path.join(DATA,'state.json'),await enc(out,k)); console.log('⏸ désactivé'); return;
@@ -51,9 +51,11 @@ const rd=f=>{ try{ return fs.readFileSync(path.join(DATA,f),'utf8'); }catch(e){ 
       remoteOn:!!remote.on, remoteStamp:remote.stamp||0, remoteSource:remote.source||'remote', safety: cfg&&cfg.safety ? cfg.safety : null, manualFan: cfg&&cfg.manualFan!=null ? !!cfg.manualFan : null, S:st.S||null,
       noDetect: !st.S || (phoneActedSinceLastRun && !cRem.on) || longGap }),
     dehumid:JSON.stringify(dehumid), journal:JSON.stringify(st.journal||[]) };
+  if(st.thermo) seeds.thermo=JSON.stringify(st.thermo);   // modèle thermique appris (conservé d'un passage à l'autre)
   if(cfg){
     if(cfg.pdata) seeds.pdata_v2=JSON.stringify(cfg.pdata);
     seeds.smartOn=String(cfg.smartOn!==false); seeds.userMode=cfg.userMode||'auto';
+    if(cfg.shellyCloud) seeds.shelly_cloud=JSON.stringify(cfg.shellyCloud);   // capteur Shelly H&T (cloud), transmis chiffré
     if(cfg.vanePref) seeds.vanePref=JSON.stringify(cfg.vanePref);
     seeds.vaneHPref=cfg.vaneHPref==null?'null':String(cfg.vaneHPref); seeds.vaneHInvert=cfg.vaneHInvert?'1':'0';
   }
@@ -69,7 +71,7 @@ const rd=f=>{ try{ return fs.readFileSync(path.join(DATA,f),'utf8'); }catch(e){ 
       w.__CLOUD__=true; w.__CFG_UPDATED__=cfgUpdated; w.fetch=(u,o)=>fetch(u,o); w.confirm=()=>true; w.alert=()=>{};
       if(!w.AbortSignal.timeout) w.AbortSignal.timeout=()=>undefined;
       w.HTMLCanvasElement.prototype.getContext=()=>null;
-      for(const [a,b] of Object.entries(seeds)) w.localStorage.setItem(a,b);
+      for(const [a,b] of Object.entries(seeds)) w.localStorage.setItem(a==='shelly_cloud'?'shelly_cloud':a,b);
     }});
   const w=dom.window;
   const t0=Date.now(); while(!w.__CLOUD_DONE__ && Date.now()-t0<90000) await new Promise(r=>setTimeout(r,250));
@@ -78,12 +80,13 @@ const rd=f=>{ try{ return fs.readFileSync(path.join(DATA,f),'utf8'); }catch(e){ 
   out.ok=!w.__CLOUD_ERROR__ && !!w.__CLOUD_DONE__;
   out.error=w.__CLOUD_ERROR__||(w.__CLOUD_DONE__?'':'délai dépassé');
   out.reason=S.remoteMode?'🎮 Télécommande prioritaire — le pilote attend que vous rendiez la main':(S.dehumid&&S.dehumid.active?'💧 Déshumidification surveillée':(S.lastReason||(S.smartOn===false?'Pilotage intelligent désactivé':'—')));
-  out.S={on:S.on,setTemp:S.setTemp,opMode:S.opMode,fanSpeed:S.fanSpeed,_lastFanChange:S._lastFanChange||0,_appSent:S._appSent||null,_lastCmdAt:S._lastCmdAt||0,_lastCmd:S._lastCmd||null,_lastCmdPrev:S._lastCmdPrev||null,
+  out.S={on:S.on,setTemp:S.setTemp,opMode:S.opMode,fanSpeed:S.fanSpeed,_lastFanChange:S._lastFanChange||0,_appSent:S._appSent||null,
          vane:S.vane,vaneH:S.vaneH,vaneHold:!!S.vaneHold,vaneHHold:!!S.vaneHHold,manualFan:!!S.manualFan};
   out.remote={on:!!S.remoteMode, stamp: S._remoteStamp||remote.stamp||0, source:S.remoteSource||remote.source||'remote'};
   out.dehumid=S.dehumid||{active:false}; if(out.dehumid && out.dehumid.active!==dehumid.active) out.dehumid.stamp=now;
   out.clim=raw?{on:raw.Power,setTemp:raw.SetTemperature,mode:raw.OperationMode,fan:raw.SetFanSpeed,room:raw.RoomTemperature,vane:raw.VaneVertical,vaneH:raw.VaneHorizontal}:null;
   try{ out.journal=JSON.parse(w.localStorage.getItem('journal')||'[]').slice(0,40); }catch(e){}
+  try{ out.thermo=JSON.parse(w.localStorage.getItem('thermo')||'null')||st.thermo||null; }catch(e){ out.thermo=st.thermo||null; }
   if(jsErr.length) out.jsErrors=jsErr.slice(0,5);
   // n'écrire que si quelque chose a changé, ou au moins toutes les 30 min (limite les commits)
   const prevSig=JSON.stringify({...st,lastRun:0,journal:(st.journal||[]).slice(0,3)});
