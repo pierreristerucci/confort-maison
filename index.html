@@ -918,7 +918,7 @@ function renderTempTiles(){
       const age=m<1?'reçue à l\'instant':'reçue il y a '+m+' min';
       es.textContent=age+(S.roomSrc==='shelly'?' · pilotage':' · trop ancienne, pilotage sur la clim');
       ev.style.color=m<=15?'var(--ok)':m<=25?'var(--warn)':'var(--err)';
-    } else { ev.textContent='—°'; es.textContent='pas de mesure'; ev.style.color='var(--muted)'; }
+    } else { ev.textContent='—°'; es.textContent=getShellyCloud()?'cloud enregistré, en attente':'cloud non enregistré'; ev.style.color='var(--muted)'; }
   }
   if(cv&&cs){
     cv.textContent=S.roomTempClim!=null?Number(S.roomTempClim).toFixed(1)+'°':'—°';
@@ -1584,6 +1584,8 @@ setTimeout(()=>{
   const blIp=document.getElementById('bl-ip');if(blIp&&BL.serverIp)blIp.value=BL.serverIp;
   const blPort=document.getElementById('bl-port');if(blPort&&BL.serverPort)blPort.value=BL.serverPort;
   const htIp=document.getElementById('shelly-ht-ip');if(htIp&&HUMIDITY.shellyHT)htIp.value=HUMIDITY.shellyHT;
+  // remettre aussi le cloud Shelly enregistré dans les champs (sinon ils paraissent vides après réouverture)
+  try{ const cc=getShellyCloud(); if(cc){ const a=document.getElementById('shelly-cloud-server'),b=document.getElementById('shelly-cloud-key'),c=document.getElementById('shelly-cloud-id'); if(a)a.value=cc.server||''; if(b)b.value=cc.key||''; if(c)c.value=cc.id||''; } }catch(e){}
   ['away','home'].forEach(k=>{const btn=document.getElementById('tog-cam-'+k);if(btn)btn.className='toggle'+(EZVIZ.autoArm[k]?' on':'');});
   fetchHumidityFromHT();
   setInterval(()=>{updateCFGFromPlan();renderNextActions();if(S.smartOn&&S.weather)runSmartLogic();},60000);
